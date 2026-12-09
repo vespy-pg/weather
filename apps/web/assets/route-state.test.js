@@ -49,3 +49,9 @@ test('keeps embed settings and the selected location across a reload', () => {
   assert.equal(shouldUseRouteLocation({hasActiveLocation: true, embedded: url.searchParams.get('embed') === '1'}), true);
   assert.deepEqual(persistentRouteQuery(query), {share: '1'});
 });
+
+test('preserves disabled warnings when rewriting main-page and embed routes', () => {
+  const query = new URLSearchParams('alerts=off&embed=1&ll=50.67,19.12');
+  assert.equal(persistentRouteQuery(query).alerts, 'off');
+  assert.equal(persistentRouteQuery(query, true).alerts, 'off');
+});

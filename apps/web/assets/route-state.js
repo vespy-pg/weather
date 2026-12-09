@@ -35,7 +35,7 @@ export function persistentRouteQuery(parameters, embedded = false) {
   const excluded = new Set(['ll', 'lat', 'lon', 'name', 'timezone']);
   const preserved = embedded
     ? [...parameters].filter(([key]) => !excluded.has(key))
-    : [...parameters].filter(([key]) => ['demo', 'guide', 'share'].includes(key));
+    : [...parameters].filter(([key]) => ['demo', 'guide', 'share', 'alerts'].includes(key));
   return Object.fromEntries(preserved);
 }
 

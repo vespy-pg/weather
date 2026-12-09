@@ -115,6 +115,7 @@ export function groupHourlyForecast(hourly, size) {
       cloudCover: average(points, 'cloudCover'),
       precipitation: total(points, 'precipitation'),
       precipitationProbability: maximum(points, 'precipitationProbability'),
+      rain: total(points, 'rain'),
       snowfall: total(points, 'snowfall'),
       weatherCode: representativeWeatherCode(points),
       windSpeed: average(points, 'windSpeed'),

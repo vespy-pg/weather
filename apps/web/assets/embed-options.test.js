@@ -23,6 +23,8 @@ const settings = {
 test('validates widget booleans and forecast days', () => {
   assert.equal(widgetBoolean('1', false), true);
   assert.equal(widgetBoolean('false', true), false);
+  assert.equal(widgetBoolean('off', true), false);
+  assert.equal(widgetBoolean('on', false), true);
   assert.equal(widgetBoolean('invalid', true), true);
   assert.equal(widgetDays('2'), 2);
   assert.equal(widgetDays('11'), 10);
@@ -71,6 +73,7 @@ test('serializes a self-contained widget configuration', () => {
   assert.deepEqual(widgetQuery(settings, {days: 2, legend: false}), {
     days: 2,
     legend: 0,
+    alerts: 1,
     hourlyTemperatures: 1,
     apparentTemperature: 1,
     precipitation: 1,
@@ -89,4 +92,9 @@ test('serializes a self-contained widget configuration', () => {
     warm: 27,
     hot: 32
   });
+});
+
+
+test('serializes disabled warnings independently of forecast options', () => {
+  assert.equal(widgetQuery(settings, {alerts: false}).alerts, 0);
 });

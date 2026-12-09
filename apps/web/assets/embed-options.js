@@ -22,8 +22,8 @@ const DISPLAY_PARAMETERS = Object.freeze({
 const THRESHOLD_PARAMETERS = Object.freeze(['deepFrost', 'mild', 'warm', 'hot']);
 
 export function widgetBoolean(value, fallback) {
-  if (value === '1' || value === 'true') return true;
-  if (value === '0' || value === 'false') return false;
+  if (value === '1' || value === 'true' || value === 'on') return true;
+  if (value === '0' || value === 'false' || value === 'off') return false;
   return fallback;
 }
 
@@ -47,10 +47,11 @@ export function applyWidgetQuery(settings, query) {
   return result;
 }
 
-export function widgetQuery(settings, {days = DEFAULT_WIDGET_DAYS, legend = false} = {}) {
+export function widgetQuery(settings, {days = DEFAULT_WIDGET_DAYS, legend = false, alerts = true} = {}) {
   const query = {
     days: widgetDays(days),
-    legend: legend ? 1 : 0
+    legend: legend ? 1 : 0,
+    alerts: alerts ? 1 : 0
   };
   Object.entries(DISPLAY_PARAMETERS).forEach(([parameter, setting]) => {
     query[parameter] = settings[setting] ? 1 : 0;

@@ -48,6 +48,8 @@ The native Android home-screen widget is planned as a separate client of the sam
 
 Open **Settings** in Weather and use **Embed on a website** to copy an iframe configured for the selected location and forecast display. Paste that code into any HTML page:
 
+Warnings can be dismissed on the main page and in embeds. The browser remembers each dismissed warning and shows a warning icon in the forecast header instead. Click the icon to reopen the warning; a new warning appears normally. Persistence requires browser storage access, which some third-party iframe configurations restrict. The `alerts=0` URL option hides warnings and their icons entirely. Boolean options accept `1`/`true`/`on` and `0`/`false`/`off`.
+
 ```html
 <iframe
   src="https://weather.vespy.eu/en-US/London?ll=51.50740%2C-0.12780&embed=1&days=2&theme=dark&unit=C&zoom=0.5&hourlyTemperatures=1&apparentTemperature=1&precipitation=1&wind=1&windArrows=0&deepFrost=-12&mild=18&warm=27&hot=32&legend=0"
@@ -81,6 +83,7 @@ Supported URL parameters:
 | `historicalData` | Include or omit the previous three days | `historicalData=1` |
 | `dates` | Show or hide dates beside timeline day names | `dates=0` |
 | `deepFrost`, `mild`, `warm`, `hot` | Set temperature color thresholds in degrees Celsius | `deepFrost=-12&mild=18&warm=27&hot=32` |
+| `alerts` | Show warnings (default: `1`); `0`, `false`, or `off` hides both the banner and its icon | `alerts=0` |
 | `legend` | Include or omit the detailed forecast legend | `legend=0` |
 | `ll` | Select an exact latitude and longitude for the location path | `ll=50.67,19.12` |
 | `demo` | Use fictional demonstration data | `demo=1` |

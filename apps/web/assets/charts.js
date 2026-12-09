@@ -604,22 +604,31 @@ export function drawForecastSky(canvas, points, days = [], options = {}) {
   }
 
   points.forEach((point, index) => {
-    const probability = numericValue(point.precipitationProbability);
-    const amount = numericValue(point.precipitation);
-    if (probability === null || probability <= 0) return;
+    const amount = numericValue(point.precipitation) ?? 0;
+    if (amount <= 0) return;
     const code = numericValue(point.weatherCode);
-    const precipitationAmount = Math.sqrt(Math.max(0, amount ?? 0));
-    const rainSize = 4.2 + Math.min(9.2, precipitationAmount * 4.4);
-    const opacity = (isLightTheme() ? .3 : .2) + Math.min(100, probability) / 100 * (isLightTheme() ? .7 : .8);
+    const isRain = [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82].includes(code);
+    const rain = numericValue(point.rain) ?? 0;
+    const snowfall = numericValue(point.snowfall) ?? 0;
+    const isMixed = rain > 0 && snowfall > 0;
+    const opacity = .85;
     const center = padding.left + (index + .5) * columnWidth;
-    if ([71, 73, 75, 77, 85, 86].includes(code)) {
-      const snowfall = numericValue(point.snowfall);
-      drawSnowflake(context, center, precipitationY, (3 + Math.min(6, Math.sqrt(Math.max(0, snowfall ?? 0)) * 3)) * visualScale, opacity);
-    } else if ([96, 99].includes(code)) {
-      const hailSize = 2.1 + Math.min(2.7, precipitationAmount * 1.25);
+    if ([96, 99].includes(code)) {
+      const hailSize = 2.1 + Math.min(2.7, Math.sqrt(amount) * 1.25);
       drawHailstone(context, center, precipitationY - 1, hailSize * visualScale, opacity);
-    } else {
-      drawRainDrop(context, center, precipitationY, rainSize * visualScale, opacity);
+      return;
+    }
+
+    const showSnow = isMixed || [71, 73, 75, 77, 85, 86].includes(code) || (!isRain && snowfall > 0);
+    const offset = isMixed ? Math.min(columnWidth * .24, 8 * visualScale) : 0;
+    if (showSnow) {
+      const snowSize = 3 + Math.min(6, Math.sqrt(Math.max(0, snowfall)) * 3);
+      drawSnowflake(context, center + offset, precipitationY, snowSize * visualScale, opacity);
+    }
+    if (isMixed || (!showSnow && (isRain || rain > 0))) {
+      const rainSize = 4.2 + Math.min(9.2, Math.sqrt(isMixed ? rain : amount) * 4.4);
+      const scaledSize = isMixed ? Math.min(rainSize * visualScale, offset) : rainSize * visualScale;
+      drawRainDrop(context, center - offset, precipitationY, scaledSize, opacity);
     }
   });
 

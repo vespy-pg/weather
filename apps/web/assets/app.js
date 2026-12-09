@@ -4,6 +4,7 @@ import {createWeatherDemo} from './weather-demo.js';
 import {escapeHtml, formatForecastDate, formatTime, measurement, numericValue, shortTemperature, temperature} from './components.js';
 import {forecastSkyLayout, groupHourlyForecast, hoursPerGroup, resistedHistoryPosition, stopTimelineAtNow, temperatureRange, timelineCurrentIndex, timelineHourlyWindow} from './forecast-view.js';
 import {forecastSummaryEvents} from './forecast-summary.js';
+import {createAlertState} from './alert-state.js';
 import {applyWidgetQuery, widgetBoolean, widgetDays, widgetQuery} from './embed-options.js';
 import {normalizeLanguage, preferredSupportedLanguage, setLanguage, supportedLanguages, t} from './i18n.js';
 import {
@@ -48,6 +49,8 @@ const ROUTE_COORDINATES = parseCoordinatePair(QUERY.get('ll'));
 const IS_GITHUB_PAGES = location.hostname.endsWith('.github.io');
 const IS_DEMO = QUERY.get('demo') === '1' || IS_GITHUB_PAGES;
 const IS_EMBEDDED = QUERY.get('embed') === '1';
+const ALERTS_ENABLED = widgetBoolean(QUERY.get('alerts'), true);
+const alertState = createAlertState();
 const IS_ROOMY_EMBED = IS_EMBEDDED && widgetBoolean(QUERY.get('roomy'), false);
 const EMBED_DAYS = IS_EMBEDDED ? widgetDays(QUERY.get('days')) : 10;
 const EMBED_LEGEND = !IS_EMBEDDED || widgetBoolean(QUERY.get('legend'), true);
@@ -81,7 +84,8 @@ const DEFAULT_SETTINGS = {
   showHistoricalData: true,
   showDates: false,
   embedDays: 10,
-  embedLegend: false
+  embedLegend: false,
+  embedAlerts: true
 };
 const LEGEND_SKY_CLOUDS = [70, 78, 62, 42, 20, 4, 12, 35, 58, 82, 68, 38];
 const LEGEND_SKY_POINTS = LEGEND_SKY_CLOUDS.map((cloudCover, index) => ({
@@ -444,7 +448,7 @@ function embedCode(locationOverride = settings.location, theme = settings.theme,
       theme,
       unit: settings.temperatureUnit,
       zoom: settings.zoom,
-      ...widgetQuery(settings, {days: settings.embedDays, legend: settings.embedLegend}),
+      ...widgetQuery(settings, {days: settings.embedDays, legend: settings.embedLegend, alerts: settings.embedAlerts}),
       demo: IS_DEMO ? 1 : null
     }
   });
@@ -1163,8 +1167,16 @@ function renderForecast() {
 function renderWeatherAlert() {
   const banner = document.getElementById('weatherAlert');
   const alert = weather?.alerts?.[0];
-  banner.hidden = !alert;
-  if (!alert) return;
+  const toggle = document.getElementById('weatherAlertToggle');
+  const view = alertState.view(alert, ALERTS_ENABLED);
+  banner.hidden = view !== 'expanded';
+  toggle.hidden = view !== 'collapsed';
+  toggle.setAttribute('aria-expanded', String(view === 'expanded'));
+  toggle.setAttribute('aria-label', t('alert.show'));
+  toggle.title = t('alert.show');
+  document.getElementById('dismissWeatherAlert').setAttribute('aria-label', t('alert.dismiss'));
+  if (view === 'hidden') return;
+  toggle.dataset.severity = alert.severity || 'moderate';
   banner.dataset.severity = alert.severity || 'moderate';
   document.getElementById('weatherAlertHeadline').textContent = alert.headline || alert.event || t('alert.title');
   document.getElementById('weatherAlertDescription').textContent = alert.description || alert.instruction || '';
@@ -1452,6 +1464,7 @@ function fillSettingsForm() {
   document.getElementById('showDates').checked = settings.showDates;
   document.getElementById('embedDays').value = String(settings.embedDays);
   document.getElementById('embedLegend').checked = settings.embedLegend;
+  document.getElementById('embedAlerts').checked = settings.embedAlerts;
   document.getElementById('locationResults').innerHTML = '';
   document.getElementById('locationResults').hidden = true;
   document.getElementById('locationStatus').textContent = '';
@@ -1540,6 +1553,7 @@ function settingsFromForm() {
     showDates: document.getElementById('showDates').checked,
     embedDays: widgetDays(document.getElementById('embedDays').value),
     embedLegend: document.getElementById('embedLegend').checked,
+    embedAlerts: document.getElementById('embedAlerts').checked,
     layoutVersion: LAYOUT_VERSION
   };
 }
@@ -2063,6 +2077,18 @@ const finishPinch = event => {
 };
 forecastTimelineScroll.addEventListener('touchend', finishPinch);
 forecastTimelineScroll.addEventListener('touchcancel', finishPinch);
+
+document.getElementById('dismissWeatherAlert').addEventListener('click', () => {
+  alertState.dismiss(weather?.alerts?.[0]);
+  renderWeatherAlert();
+  document.getElementById('weatherAlertToggle').focus();
+});
+document.getElementById('weatherAlertToggle').addEventListener('click', () => {
+  alertState.expand(weather?.alerts?.[0]);
+  renderWeatherAlert();
+  document.getElementById('dismissWeatherAlert').focus();
+});
+window.addEventListener('storage', () => renderWeatherAlert());
 
 function openEmbeddedForecast() {
   if (!IS_EMBEDDED || window.parent === window) return;

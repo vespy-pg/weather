@@ -3,16 +3,18 @@ import assert from 'node:assert/strict';
 import {drawForecastSky} from './charts.js';
 
 function forecastCanvas() {
+  const fills = [];
   const fillRects = [];
   const labels = [];
   const context = {
     arc() {},
     beginPath() {},
+    bezierCurveTo() {},
     clearRect() {},
     clip() {},
     closePath() {},
     createLinearGradient() { return {addColorStop() {}}; },
-    fill() {},
+    fill() { fills.push(this.fillStyle); },
     fillRect(...values) { fillRects.push(values); },
     fillText(text) { labels.push({text, color: this.fillStyle}); },
     lineTo() {},
@@ -29,7 +31,7 @@ function forecastCanvas() {
     getBoundingClientRect() { return {width: 100, height: 100}; },
     getContext() { return context; }
   };
-  return {canvas, fillRects, labels};
+  return {canvas, fills, fillRects, labels};
 }
 
 function drawWithPrecipitationLane(precipitationLaneTop) {
@@ -56,6 +58,38 @@ test('does not paint a precipitation lane over the complete sky when its positio
   const fillRects = drawWithPrecipitationLane(null);
   assert.equal(fillRects.filter(values => values.join(',') === '0,0,100,100').length, 1);
   assert.deepEqual(drawWithPrecipitationLane(60).at(-1), [0, 60, 100, 40]);
+});
+
+test('draws precipitation icons only for positive amounts with a known type', () => {
+  globalThis.window = {devicePixelRatio: 1};
+  globalThis.document = {documentElement: {dataset: {theme: 'dark'}}};
+  globalThis.getComputedStyle = () => ({getPropertyValue: () => ''});
+
+  const cases = [
+    [{precipitation: 0, precipitationProbability: 44, weatherCode: 3}, []],
+    [{precipitation: 0, precipitationProbability: 80, weatherCode: 71}, []],
+    [{precipitation: 0.2, weatherCode: 3}, []],
+    [{precipitation: 0.2, precipitationProbability: 0, weatherCode: 61}, ['rain']],
+    [{precipitation: 0.2, weatherCode: 3, rain: 0.2}, ['rain']],
+    [{precipitation: 0.2, weatherCode: 3, snowfall: 0.4}, ['snow']],
+    [{precipitation: 0.2, weatherCode: 71}, ['snow']],
+    [{precipitation: 1.5, weatherCode: 73, rain: 0.7, snowfall: 0.56}, ['rain', 'snow']],
+    [{precipitation: 1.5, weatherCode: 61, rain: 0.7, snowfall: 0.56}, ['rain', 'snow']],
+    [{precipitation: 0.2, weatherCode: 96}, ['hail']]
+  ];
+  for (const [point, expected] of cases) {
+    const {canvas, fills, labels} = forecastCanvas();
+    drawForecastSky(canvas, [{timestamp: '2026-11-27T06:00', ...point}], [], {
+      showDayLabels: false,
+      showHourlyTemperatures: false,
+      showHours: false
+    });
+    const icons = [];
+    if (fills.includes('#58a6ff')) icons.push('rain');
+    if (labels.some(({text}) => text === '❄')) icons.push('snow');
+    if (fills.includes('#e9f7ff')) icons.push('hail');
+    assert.deepEqual(icons, expected, JSON.stringify(point));
+  }
 });
 
 test('caps canvas resolution on very high density displays', () => {
