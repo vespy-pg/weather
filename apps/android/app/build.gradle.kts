@@ -34,8 +34,8 @@ android {
         applicationId = "eu.vespy.weather"
         minSdk = 26
         targetSdk = 37
-        versionCode = 15
-        versionName = "0.1.12"
+        versionCode = 18
+        versionName = "1.0.2"
 
         buildConfigField("String", "API_BASE_URL", "\"${weatherApiBaseUrl.get()}\"")
         manifestPlaceholders["usesCleartextTraffic"] = weatherAllowCleartext.get()

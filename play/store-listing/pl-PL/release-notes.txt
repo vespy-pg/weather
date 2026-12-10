@@ -1,1 +1,1 @@
-Dodano przełączanie dni w szczegółach prognozy. Wykres słońca pokazuje jego aktualne położenie, a informacje o Księżycu i pyłkach są łatwiejsze do znalezienia.
+Wykresy temperatury w aplikacji i widżetach pokazują prognozę godzinową przy każdym powiększeniu. Etykiety wyróżniają maksima w dzień i minima w nocy. Symbole deszczu, śniegu i gradu odzwierciedlają ilość opadu i znikają przy zerowej ilości. Większe symbole ułatwiają zauważenie opadów w widżetach.

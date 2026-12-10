@@ -24,6 +24,7 @@ import java.time.Instant
 import eu.vespy.weather.MainActivity
 import eu.vespy.weather.R
 import eu.vespy.weather.withSavedAppLocale
+import eu.vespy.weather.data.TemperatureTimeline
 import eu.vespy.weather.data.WeatherApi
 import eu.vespy.weather.data.WeatherPreferences
 import eu.vespy.weather.data.forWidgetForecast
@@ -88,11 +89,18 @@ open class WeatherWidgetProvider : AppWidgetProvider() {
                         val bitmapScale = min(1f, min(MAX_BITMAP_SIZE.toFloat() / rawWidth, MAX_BITMAP_SIZE.toFloat() / rawHeight))
                         val bitmapWidth = (rawWidth * bitmapScale).roundToInt()
                         val bitmapHeight = (rawHeight * bitmapScale).roundToInt()
-                        val renderedPoints = forecast.hourly.forWidgetForecast(forecastHours, columns)
+                        val hourly = forecast.hourly.take(forecastHours.coerceIn(6, 120))
+                        val renderedPoints = hourly.forWidgetForecast(forecastHours, columns)
+                        val labelSize = if (compactStrip) 18f else 24f
+                        val periods = (hourly.size / 12f).coerceAtLeast(1f)
+                        val labelWidth = labelSize * widgetSettings.temperatureTextScale * 2.4f + if (compactStrip) 20f else 0f
+                        val labelsPerPeriod = (widthDp / (periods * labelWidth)).toInt().coerceIn(1, 3)
+                        val temperatureTimeline = TemperatureTimeline(hourly, renderedPoints, forecast.daily, labelsPerPeriod)
                         val bitmap = renderWidget(
                             width = bitmapWidth,
                             height = bitmapHeight,
                             points = renderedPoints,
+                            temperatureTimeline = temperatureTimeline,
                             days = forecast.daily,
                             dark = dark,
                             todayLabel = context.getString(R.string.today),
@@ -140,6 +148,13 @@ open class WeatherWidgetProvider : AppWidgetProvider() {
                             .put("forecast", JSONObject()
                                 .put("currentTimestamp", forecast.current.timestamp)
                                 .put("hourly", renderedPoints.hourlyDiagnosticJson())
+                                .put("temperatureTimeline", JSONArray(hourly.map { point ->
+                                    JSONObject()
+                                        .put("timestamp", point.timestamp)
+                                        .put("temperature", point.temperature)
+                                        .put("apparentTemperature", point.apparentTemperature)
+                                }))
+                                .put("temperatureLabelIndices", JSONArray(temperatureTimeline.labelIndices))
                                 .put("daily", forecast.daily.dailyDiagnosticJson()))
                         WidgetFrameCache.store(context, widgetId, bitmap, manifest)
                         views(context, bitmap, widgetId, location, widgetSettings.demo)
@@ -228,6 +243,7 @@ open class WeatherWidgetProvider : AppWidgetProvider() {
         width: Int,
         height: Int,
         points: List<eu.vespy.weather.data.HourlyWeather>,
+        temperatureTimeline: TemperatureTimeline,
         days: List<eu.vespy.weather.data.DailyWeather>,
         dark: Boolean,
         todayLabel: String,
@@ -291,8 +307,8 @@ open class WeatherWidgetProvider : AppWidgetProvider() {
                 else -> 1.5f
             },
             showHours = expanded,
-            temperatureStep = 2,
             precipitationScale = if (expanded) 1.8f else 1.55f,
+            minimumPrecipitationRadiusDp = 4f,
             showWeekdayNames = true,
             temperatureUnit = temperatureUnit,
             dayLabelTextSize = (if (compactStrip) 11f else 16f) * density,
@@ -311,6 +327,7 @@ open class WeatherWidgetProvider : AppWidgetProvider() {
             lightningScale = .68f,
             inlineCompactHeader = compactStrip,
             separateHeaderRows = expanded,
+            temperatureTimeline = temperatureTimeline,
         )
         if (locationLabel != null) {
             val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -474,6 +491,7 @@ private fun List<eu.vespy.weather.data.HourlyWeather>.hourlyDiagnosticJson() = J
     this@hourlyDiagnosticJson.forEach { point ->
         put(JSONObject()
             .put("timestamp", point.timestamp)
+            .put("groupHours", point.groupHours)
             .put("temperature", point.temperature)
             .put("apparentTemperature", point.apparentTemperature)
             .put("precipitationProbability", point.precipitationProbability)

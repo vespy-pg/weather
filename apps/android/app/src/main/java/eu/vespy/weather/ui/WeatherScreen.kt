@@ -128,6 +128,7 @@ import eu.vespy.weather.data.WeatherAlert
 import eu.vespy.weather.data.WeatherForecast
 import eu.vespy.weather.data.currentIndex
 import eu.vespy.weather.data.groupByHours
+import eu.vespy.weather.data.TemperatureTimeline
 import eu.vespy.weather.data.timelineWindow
 import eu.vespy.weather.data.visibleAlerts
 import eu.vespy.weather.data.isAlertDismissed
@@ -579,8 +580,11 @@ private fun ForecastTimeline(
         forecast.hourly.timelineWindow(forecast.current.timestamp, 10, if (settings.showHistoricalData) 3 else 0)
     }
     val points = remember(hourly, groupHours) { hourly.groupByHours(groupHours) }
-    val temperatureRange = remember(points, settings.showApparentTemperature) {
-        points.flatMap { point ->
+    val temperatureTimeline = remember(hourly, points, forecast.daily, groupHours) {
+        TemperatureTimeline(hourly, points, forecast.daily, (12 / groupHours).coerceIn(1, 3))
+    }
+    val temperatureRange = remember(hourly, settings.showApparentTemperature) {
+        hourly.flatMap { point ->
             if (settings.showApparentTemperature) listOfNotNull(point.temperature, point.apparentTemperature) else listOfNotNull(point.temperature)
         }.takeIf { it.isNotEmpty() }?.let { (it.min() - 3.0) to (it.max() + 3.0) }
     }
@@ -649,8 +653,8 @@ private fun ForecastTimeline(
     var focusedDate by remember(points, nowIndex) { mutableStateOf(points.getOrNull(nowIndex)?.timestamp?.take(10)) }
     var zoomAnchorTimestamp by remember { mutableStateOf<String?>(null) }
     var legendHelp by remember { mutableStateOf<TimelineHelpKind?>(null) }
-    var selectedSegmentIndex by remember(points) { mutableStateOf<Int?>(null) }
-    var expandedSegmentIndex by remember(points) { mutableStateOf<Int?>(null) }
+    var selectedSegment by remember(temperatureTimeline) { mutableStateOf<TimelineSelection?>(null) }
+    var expandedSegment by remember(temperatureTimeline) { mutableStateOf<TimelineSelection?>(null) }
     val detailsRequester = remember { BringIntoViewRequester() }
     val coroutineScope = rememberCoroutineScope()
     Column {
@@ -702,13 +706,14 @@ private fun ForecastTimeline(
                 } while (event.changes.any { it.pressed })
             }
         }
-        val timelineTapModifier = Modifier.pointerInput(points, slotWidthPx, legendWidthPx, viewportPx) {
+        val timelineTapModifier = Modifier.pointerInput(temperatureTimeline, slotWidthPx, legendWidthPx, viewportPx, skyValuesHeight, windHeight, environmentHeight, mushroomHeight) {
             detectTapGestures { tap ->
                 if (legendHelp != null) {
                     legendHelp = null
                     return@detectTapGestures
                 }
-                val pointIndex = ((positionState.floatValue + tap.x - legendWidthPx) / slotWidthPx).toInt().coerceIn(0, points.lastIndex)
+                val column = (positionState.floatValue + tap.x - legendWidthPx) / slotWidthPx
+                val pointIndex = column.toInt().coerceIn(0, points.lastIndex)
                 if (tap.y <= labelHeight.toPx()) {
                     val date = points[pointIndex].timestamp.take(10)
                     val dayStart = points.indexOfFirst { it.timestamp.take(10) == date }
@@ -722,7 +727,14 @@ private fun ForecastTimeline(
                         }
                     }
                 } else if (tap.x >= legendWidthPx) {
-                    selectedSegmentIndex = if (selectedSegmentIndex == null) pointIndex else null
+                    val temperatureTop = (labelHeight + skyHeight + skyValuesHeight).toPx()
+                    val temperatureBottom = (timelineHeight - windHeight - environmentHeight - mushroomHeight).toPx()
+                    val hourlyPoint = if (tap.y in temperatureTop..temperatureBottom) temperatureTimeline.pointAt(column) else null
+                    selectedSegment = when {
+                        selectedSegment != null -> null
+                        hourlyPoint != null -> TimelineSelection(hourlyPoint, 1)
+                        else -> TimelineSelection(points[pointIndex], groupHours)
+                    }
                 }
             }
         }
@@ -795,6 +807,7 @@ private fun ForecastTimeline(
         val pixelScale = densityContext.density
         val tileCache = remember(
             points,
+            temperatureTimeline,
             forecast.daily,
             dark,
             settings,
@@ -849,6 +862,7 @@ private fun ForecastTimeline(
                 demoEveryDay = demo,
                 pointOffset = 0,
                 drawAnnotations = false,
+                temperatureTimeline = temperatureTimeline,
             )
             if (settings.showSkyValues) {
                 val top = labelHeightPx + skyHeightPx
@@ -1065,19 +1079,17 @@ private fun ForecastTimeline(
                     },
                 )
             }
-            selectedSegmentIndex?.let { index ->
-                points.getOrNull(index)?.let { point ->
-                    TimelineSegmentCard(
-                        point = point,
-                        groupHours = groupHours,
-                        temperatureUnit = temperatureUnit,
-                        onExpand = {
-                            expandedSegmentIndex = index
-                            selectedSegmentIndex = null
-                        },
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).widthIn(min = 210.dp, max = 290.dp).zIndex(3f),
-                    )
-                }
+            selectedSegment?.let { selection ->
+                TimelineSegmentCard(
+                    point = selection.point,
+                    groupHours = selection.hours,
+                    temperatureUnit = temperatureUnit,
+                    onExpand = {
+                        expandedSegment = selection
+                        selectedSegment = null
+                    },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).widthIn(min = 210.dp, max = 290.dp).zIndex(3f),
+                )
             }
         }
     }
@@ -1121,17 +1133,17 @@ private fun ForecastTimeline(
             }
         }
     }
-    expandedSegmentIndex?.let { index ->
-        points.getOrNull(index)?.let { point ->
-            TimelineSegmentDialog(
-                point = point,
-                groupHours = groupHours,
-                temperatureUnit = temperatureUnit,
-                onClose = { expandedSegmentIndex = null },
-            )
-        }
+    expandedSegment?.let { selection ->
+        TimelineSegmentDialog(
+            point = selection.point,
+            groupHours = selection.hours,
+            temperatureUnit = temperatureUnit,
+            onClose = { expandedSegment = null },
+        )
     }
 }
+
+private data class TimelineSelection(val point: HourlyWeather, val hours: Int)
 
 private data class TimelineMetric(
     val label: String,

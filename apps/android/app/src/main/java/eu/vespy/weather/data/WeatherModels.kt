@@ -1,5 +1,7 @@
 package eu.vespy.weather.data
 
+import kotlin.math.sqrt
+
 data class WeatherLocation(
     val name: String,
     val country: String,
@@ -46,7 +48,49 @@ data class HourlyWeather(
     val uvIndex: Double? = null,
     val pollen: PollenForecast? = null,
     val airQuality: AirQualityForecast? = null,
+    val groupHours: Int = 1,
 )
+
+internal enum class PrecipitationType { RAIN, SNOW, HAIL }
+
+internal data class PrecipitationMarker(val type: PrecipitationType, val millimeters: Double) {
+    val size: Float
+        get() {
+            val amountScale = sqrt(millimeters).toFloat()
+            return when (type) {
+                PrecipitationType.SNOW -> 1.2f + (amountScale * 1.8f).coerceAtMost(5.8f)
+                PrecipitationType.RAIN -> 2.4f + (amountScale * 2.4f).coerceAtMost(5.6f)
+                PrecipitationType.HAIL -> 1.5f + amountScale.coerceAtMost(2.5f)
+            }
+        }
+}
+
+internal fun HourlyWeather.precipitationMarkers(): List<PrecipitationMarker> {
+    val amount = precipitation?.takeIf { it.isFinite() && it > 0.0 } ?: return emptyList()
+    if (weatherCode == 96 || weatherCode == 99) {
+        return listOf(PrecipitationMarker(PrecipitationType.HAIL, amount))
+    }
+
+    val rainAmount = rain ?: 0.0
+    val hasSnow = (snowfall ?: 0.0) > 0.0
+    if (hasSnow && rainAmount > 0.0 && rainAmount < amount) {
+        return listOf(
+            PrecipitationMarker(PrecipitationType.RAIN, rainAmount),
+            PrecipitationMarker(PrecipitationType.SNOW, amount - rainAmount),
+        )
+    }
+
+    val type = when (weatherCode) {
+        71, 73, 75, 77, 85, 86 -> PrecipitationType.SNOW
+        51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82 -> PrecipitationType.RAIN
+        else -> when {
+            hasSnow -> PrecipitationType.SNOW
+            rainAmount > 0.0 -> PrecipitationType.RAIN
+            else -> return emptyList()
+        }
+    }
+    return listOf(PrecipitationMarker(type, amount))
+}
 
 data class DailyWeather(
     val date: String,
@@ -330,6 +374,7 @@ fun List<HourlyWeather>.groupByHours(hours: Int): List<HourlyWeather> {
         points.first().copy(
             temperature = average(HourlyWeather::temperature),
             apparentTemperature = average(HourlyWeather::apparentTemperature),
+            groupHours = points.size,
             precipitationProbability = maximum(HourlyWeather::precipitationProbability),
             precipitation = total(HourlyWeather::precipitation),
             rain = total(HourlyWeather::rain),

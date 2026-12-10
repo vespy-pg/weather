@@ -139,6 +139,7 @@
     <string name="add_widget">Add home-screen widget</string>
     <string name="widget_pin_unavailable">Add the widget from your launcher widget picker</string>
     <string name="search_location">Search city, place or postal code</string>
+    <string name="search_location_error">Could not search locations.</string>
     <string name="search">Search</string>
     <string name="close">Close</string>
     <string name="temperature_unit">Temperature unit</string>

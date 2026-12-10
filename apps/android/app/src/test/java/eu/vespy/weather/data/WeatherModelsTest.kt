@@ -1,6 +1,7 @@
 package eu.vespy.weather.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WeatherModelsTest {
@@ -25,6 +26,44 @@ class WeatherModelsTest {
         hourly = points,
         daily = emptyList(),
     )
+
+    @Test
+    fun precipitationIconsRequireAPositiveAmountAndKnownType() {
+        val dry = point("2026-11-27T06:00", -4.9).copy(precipitationProbability = 44.0)
+        assertTrue(dry.precipitationMarkers().isEmpty())
+        assertTrue(dry.copy(weatherCode = 71, snowfall = 0.4).precipitationMarkers().isEmpty())
+        assertTrue(dry.copy(weatherCode = 61, precipitation = null).precipitationMarkers().isEmpty())
+
+        val wet = dry.copy(precipitation = 0.2, precipitationProbability = 0.0)
+        assertTrue(wet.precipitationMarkers().isEmpty())
+        assertEquals(PrecipitationType.RAIN, wet.copy(weatherCode = 61).precipitationMarkers().single().type)
+        assertEquals(PrecipitationType.RAIN, wet.copy(rain = 0.2).precipitationMarkers().single().type)
+        assertEquals(PrecipitationType.SNOW, wet.copy(snowfall = 0.4).precipitationMarkers().single().type)
+        assertEquals(PrecipitationType.HAIL, wet.copy(weatherCode = 96).precipitationMarkers().single().type)
+    }
+
+    @Test
+    fun snowMarkerUsesLiquidEquivalentInsteadOfSnowDepth() {
+        val snow = point("2026-11-27T06:00", -4.9, precipitation = 0.7)
+            .copy(weatherCode = 71, rain = 0.0, snowfall = 0.5)
+        val light = snow.precipitationMarkers().single()
+
+        assertEquals(0.7, light.millimeters, 0.0)
+        assertTrue(light.size < 3f)
+        assertEquals(light, snow.copy(snowfall = 5.0, precipitationProbability = 100.0).precipitationMarkers().single())
+        assertTrue(snow.copy(precipitation = 4.0).precipitationMarkers().single().size > light.size)
+    }
+
+    @Test
+    fun mixedPrecipitationShowsBothComponentsAndHailTakesPriority() {
+        val mixed = point("2026-11-27T06:00", 0.0, precipitation = 0.75)
+            .copy(weatherCode = 61, rain = 0.25, snowfall = 0.35)
+        assertEquals(
+            listOf(PrecipitationMarker(PrecipitationType.RAIN, 0.25), PrecipitationMarker(PrecipitationType.SNOW, 0.5)),
+            mixed.precipitationMarkers(),
+        )
+        assertEquals(PrecipitationType.HAIL, mixed.copy(weatherCode = 96).precipitationMarkers().single().type)
+    }
 
     private fun summaryPoints(transform: (Int, HourlyWeather) -> HourlyWeather = { _, value -> value }): List<HourlyWeather> =
         (0 until 72).map { hour ->
@@ -87,6 +126,41 @@ class WeatherModelsTest {
         assertEquals(4.0, grouped[0].pollen!!.grass!!, 0.001)
         assertEquals(30.0, grouped[0].airQuality!!.europeanAqi!!, 0.001)
         assertEquals("2026-09-16T04:00", grouped[1].timestamp)
+    }
+
+    @Test
+    fun temperatureTimelineKeepsEachHourInsideItsGroupedColumn() {
+        val hourly = listOf("22", "23", "00", "01", "02", "03").mapIndexed { index, hour ->
+            val date = if (index < 2) "2026-09-12" else "2026-09-13"
+            point("${date}T${hour}:00", index.toDouble())
+        }
+        val grouped = hourly.groupByHours(3)
+        val timeline = TemperatureTimeline(hourly, grouped, emptyList(), 1)
+
+        assertEquals(listOf(2, 3, 1), grouped.map { it.groupHours })
+        assertEquals(listOf(.25f, .75f, 1 + 1 / 6f, 1.5f, 1 + 5 / 6f, 2.5f), timeline.columns.map { it.center })
+        assertEquals(hourly[2], timeline.pointAt(1.01f))
+        assertEquals(hourly[4], timeline.pointAt(1.99f))
+        assertEquals(hourly[5], timeline.pointAt(2f))
+    }
+
+    @Test
+    fun temperatureLabelsUseDaytimeMaximaAndNighttimeMinimaAcrossMidnight() {
+        val hourly = listOf(
+            "12T19:00" to 8.0, "12T21:00" to 9.0, "12T23:00" to 12.0,
+            "13T01:00" to 2.0, "13T04:00" to 1.0, "13T06:00" to 3.0,
+            "13T07:00" to 4.0, "13T09:00" to 7.0, "13T11:00" to 9.0,
+            "13T14:00" to 8.0, "13T16:00" to 7.0, "13T18:00" to 6.0,
+            "13T19:00" to 10.0,
+        ).map { (timestamp, temperature) -> point("2026-09-$timestamp", temperature) }
+        val days = listOf("2026-09-12", "2026-09-13").map { date ->
+            DailyWeather(date, "${date}T06:30", "${date}T18:30")
+        }
+        val grouped = hourly.groupByHours(6)
+
+        assertEquals(listOf(4, 8, 12), TemperatureTimeline(hourly, grouped, days, 1).labelIndices)
+        assertEquals(listOf(0, 4, 8, 9, 12), TemperatureTimeline(hourly, grouped, days, 2).labelIndices)
+        assertEquals(listOf(0, 3, 4, 7, 8, 10, 12), TemperatureTimeline(hourly, grouped, days, 3).labelIndices)
     }
 
     @Test

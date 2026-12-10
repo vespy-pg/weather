@@ -17,6 +17,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,7 +35,10 @@ import androidx.compose.ui.unit.sp
 import eu.vespy.weather.R
 import eu.vespy.weather.data.WeatherApi
 import eu.vespy.weather.data.WeatherLocation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import java.util.Locale
 
 @Composable
@@ -55,22 +59,49 @@ fun LocationControls(
     var results by remember { mutableStateOf(emptyList<WeatherLocation>()) }
     var hasMoreResults by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
+    var searchComplete by remember { mutableStateOf(false) }
+    var searchFailed by remember { mutableStateOf(false) }
+    var resultsExpanded by remember { mutableStateOf(false) }
+    var retryKey by remember { mutableStateOf(0) }
     val api = remember { WeatherApi() }
     val availableLocations = (locations + selectedLocation).distinctBy { "${it.latitude},${it.longitude}" }
 
-    LaunchedEffect(query, enabled) {
+    LaunchedEffect(query, enabled, retryKey) {
         val normalizedQuery = query.trim()
         if (!enabled || normalizedQuery.length < 3) {
             results = emptyList()
             hasMoreResults = false
             searching = false
+            searchComplete = false
+            searchFailed = false
+            resultsExpanded = false
             return@LaunchedEffect
         }
+        searchComplete = false
+        searchFailed = false
         delay(350)
         searching = true
-        val response = runCatching { api.locations(normalizedQuery, Locale.getDefault().language) }.getOrNull()
-        results = response?.locations.orEmpty()
-        hasMoreResults = response?.hasMore == true
+        val response = try {
+            api.locations(normalizedQuery, Locale.getDefault().language)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (query.trim() != normalizedQuery) return@LaunchedEffect
+            results = emptyList()
+            hasMoreResults = false
+            resultsExpanded = false
+            searchFailed = true
+            searchComplete = true
+            searching = false
+            return@LaunchedEffect
+        }
+        currentCoroutineContext().ensureActive()
+        if (query.trim() != normalizedQuery) return@LaunchedEffect
+        results = response.locations
+        hasMoreResults = response.hasMore
+        resultsExpanded = response.locations.isNotEmpty()
+        searchComplete = true
         searching = false
     }
 
@@ -135,8 +166,8 @@ fun LocationControls(
             }
         }
         ExposedDropdownMenuBox(
-            expanded = enabled && query.trim().length >= 3 && !searching && results.isNotEmpty(),
-            onExpandedChange = {},
+            expanded = enabled && resultsExpanded && !searching && results.isNotEmpty(),
+            onExpandedChange = { if (results.isNotEmpty()) resultsExpanded = it },
             modifier = Modifier.fillMaxWidth(),
         ) {
             OutlinedTextField(
@@ -145,6 +176,10 @@ fun LocationControls(
                     query = it
                     results = emptyList()
                     hasMoreResults = false
+                    resultsExpanded = false
+                    searchComplete = false
+                    searchFailed = false
+                    searching = false
                 },
                 enabled = enabled,
                 modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable).fillMaxWidth(),
@@ -154,11 +189,8 @@ fun LocationControls(
                 trailingIcon = if (searching) {{ CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }} else null,
             )
             ExposedDropdownMenu(
-                expanded = enabled && query.trim().length >= 3 && !searching && results.isNotEmpty(),
-                onDismissRequest = {
-                    results = emptyList()
-                    hasMoreResults = false
-                },
+                expanded = enabled && resultsExpanded && !searching && results.isNotEmpty(),
+                onDismissRequest = { resultsExpanded = false },
                 modifier = Modifier.exposedDropdownSize(matchAnchorWidth = true),
             ) {
                 results.forEach { location ->
@@ -169,6 +201,8 @@ fun LocationControls(
                             query = ""
                             results = emptyList()
                             hasMoreResults = false
+                            resultsExpanded = false
+                            searchComplete = false
                         },
                     )
                 }
@@ -179,6 +213,20 @@ fun LocationControls(
                         onClick = {},
                     )
                 }
+            }
+        }
+        if (enabled && query.trim().length >= 3 && searchComplete && results.isEmpty()) {
+            if (searchFailed) {
+                Row {
+                    Text(
+                        stringResource(R.string.search_location_error),
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = { retryKey += 1 }) { Text(stringResource(R.string.retry)) }
+                }
+            } else {
+                Text(stringResource(R.string.no_locations), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

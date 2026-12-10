@@ -139,6 +139,7 @@
     <string name="add_widget">Dodaj widget do ekranu głównego</string>
     <string name="widget_pin_unavailable">Dodaj widget z listy widgetów launchera</string>
     <string name="search_location">Wyszukaj miasto, miejsce lub kod pocztowy</string>
+    <string name="search_location_error">Nie udało się wyszukać miejscowości.</string>
     <string name="search">Szukaj</string>
     <string name="close">Zamknij</string>
     <string name="temperature_unit">Skala temperatury</string>

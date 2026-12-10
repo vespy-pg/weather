@@ -11,7 +11,10 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import eu.vespy.weather.data.DailyWeather
 import eu.vespy.weather.data.HourlyWeather
+import eu.vespy.weather.data.PrecipitationType
 import eu.vespy.weather.data.TemperatureThresholds
+import eu.vespy.weather.data.TemperatureTimeline
+import eu.vespy.weather.data.precipitationMarkers
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.TextStyle
@@ -199,7 +202,7 @@ object ForecastGraphics {
         }, windPaint)
     }
 
-    fun drawTimeline(
+    internal fun drawTimeline(
         canvas: Canvas,
         bounds: RectF,
         points: List<HourlyWeather>,
@@ -218,6 +221,7 @@ object ForecastGraphics {
         showHours: Boolean = true,
         temperatureStep: Int = 1,
         precipitationScale: Float = 1f,
+        minimumPrecipitationRadiusDp: Float = 0f,
         showWeekdayNames: Boolean = false,
         fullWeekdayNames: Boolean = false,
         dayLabelTextSize: Float? = null,
@@ -245,6 +249,7 @@ object ForecastGraphics {
         inlineCompactHeader: Boolean = false,
         separateHeaderRows: Boolean = false,
         drawAnnotations: Boolean = true,
+        temperatureTimeline: TemperatureTimeline? = null,
     ) {
         if (points.isEmpty() || bounds.width() <= 0f || bounds.height() <= 0f) return
         val palette = palette(dark)
@@ -261,12 +266,17 @@ object ForecastGraphics {
         drawSky(
             canvas, sky, points, days, palette, todayLabel, labelHeight, temperatureUnit,
             pixelScale, textScale, showHours, temperatureStep.coerceAtLeast(1), precipitationScale,
+            minimumPrecipitationRadiusDp * pixelScale,
             showWeekdayNames, fullWeekdayNames, dayLabelTextSize, hourTextSize, temperatureTextSize,
             showTemperatureValues, showPrecipitation, temperatureThresholds, currentTimestamp, showDates,
-            inlineCompactHeader, separateHeaderRows,
+            inlineCompactHeader, separateHeaderRows, temperatureTimeline,
         )
         if (showTemperatureChart) {
-            drawTemperature(canvas, temperature, points, palette, pixelScale, showApparentTemperature, temperatureThresholds, temperatureMinimum, temperatureMaximum, lightningScale)
+            drawTemperature(
+                canvas, temperature, temperatureTimeline?.hourly ?: points, palette, pixelScale,
+                showApparentTemperature, temperatureThresholds, temperatureMinimum, temperatureMaximum,
+                lightningScale, temperatureTimeline, points.size, showTemperatureValues,
+            )
             if (demoLabel != null) drawDemoWatermarks(canvas, temperature, points, demoLabel, demoEveryDay, pixelScale, palette)
         }
         if (showWind) {
@@ -351,6 +361,7 @@ object ForecastGraphics {
         showHours: Boolean,
         temperatureStep: Int,
         precipitationScale: Float,
+        minimumPrecipitationRadius: Float,
         showWeekdayNames: Boolean,
         fullWeekdayNames: Boolean,
         dayLabelTextSize: Float?,
@@ -363,6 +374,7 @@ object ForecastGraphics {
         showDates: Boolean,
         inlineCompactHeader: Boolean,
         separateHeaderRows: Boolean,
+        temperatureTimeline: TemperatureTimeline?,
     ) {
         val cell = bounds.width() / points.size
         val daylightByDate = days.associateBy({ it.date }, { day ->
@@ -387,7 +399,7 @@ object ForecastGraphics {
             canvas, bounds, points, palette, todayLabel, labelHeight, cell, temperatureUnit,
             textScale, showHours, temperatureStep, pixelScale, showWeekdayNames, fullWeekdayNames,
             dayLabelTextSize, hourTextSize, temperatureTextSize, showTemperatureValues, temperatureThresholds,
-            currentTimestamp, showDates, inlineCompactHeader, separateHeaderRows,
+            currentTimestamp, showDates, inlineCompactHeader, separateHeaderRows, temperatureTimeline,
         )
         val weatherLine = bounds.top + labelHeight
         val weatherDepth = (bounds.height() - labelHeight) * .58f
@@ -418,7 +430,9 @@ object ForecastGraphics {
         }
 
         drawWeatherArea(canvas, bounds, smoothedClouds, weatherLine, weatherDepth, false, palette)
-        val precipitationY = bounds.bottom - max(9f, (bounds.bottom - weatherLine) * .18f)
+        val skyDepth = bounds.bottom - weatherLine
+        val widgetMarkerInset = min(minimumPrecipitationRadius * 2.7f, skyDepth * .52f)
+        val precipitationY = bounds.bottom - maxOf(9f, skyDepth * .18f, widgetMarkerInset)
         val fogBottom = weatherLine + (precipitationY - weatherLine) * .8f
         val fogRowSpacing = min(6f * pixelScale, (fogBottom - weatherLine) / 4f)
         val fogPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -443,15 +457,28 @@ object ForecastGraphics {
             }
         }
         if (showPrecipitation) points.forEachIndexed { index, point ->
-            val probability = (point.precipitationProbability ?: 0.0).toFloat().coerceIn(0f, 100f)
-            if (probability <= 0f) return@forEachIndexed
-            val amount = max(0.0, point.precipitation ?: 0.0).toFloat()
-            val x = bounds.left + (index + .5f) * cell
-            val alpha = (.22f + probability / 100f * .78f).coerceIn(0f, 1f)
-            when (point.weatherCode) {
-                71, 73, 75, 77, 85, 86 -> drawSnow(canvas, x, precipitationY, (4.5f * pixelScale + sqrt(max(0.0, point.snowfall ?: 0.0)).toFloat() * 1.2f * pixelScale) * precipitationScale, alpha, palette, pixelScale)
-                96, 99 -> drawHail(canvas, x, precipitationY, (4f * pixelScale + sqrt(amount) * .55f * pixelScale) * precipitationScale, alpha, palette, pixelScale)
-                else -> drawDrop(canvas, x, precipitationY, (5.5f * pixelScale + min(5.5f * pixelScale, sqrt(amount) * 2.4f * pixelScale)) * precipitationScale, alpha, palette)
+            val markers = point.precipitationMarkers()
+            val centerX = bounds.left + (index + .5f) * cell
+            val offset = min(cell * .24f, 8f * pixelScale)
+            val heightLimit = (bounds.bottom - precipitationY) * .68f
+            val widthLimit = if (markers.size == 2) offset else cell * .42f
+            val sizeLimit = min(heightLimit, widthLimit)
+            val alpha = if (minimumPrecipitationRadius > 0f) .95f else .85f
+            markers.forEachIndexed { markerIndex, marker ->
+                val x = if (markers.size == 2) centerX + (markerIndex * 2 - 1) * offset else centerX
+                val scaledSize = marker.size * pixelScale * precipitationScale
+                val size = if (minimumPrecipitationRadius > 0f) {
+                    val baseRadius = min(minimumPrecipitationRadius, sizeLimit * .6f)
+                    // Fit the size range to the widget lane so small amounts remain distinct.
+                    baseRadius + (sizeLimit - baseRadius) * scaledSize / (scaledSize + sizeLimit)
+                } else {
+                    min(scaledSize, sizeLimit)
+                }
+                when (marker.type) {
+                    PrecipitationType.SNOW -> drawSnow(canvas, x, precipitationY, size, alpha, palette)
+                    PrecipitationType.HAIL -> drawHail(canvas, x, precipitationY, size, alpha, palette)
+                    PrecipitationType.RAIN -> drawDrop(canvas, x, precipitationY, size, alpha, palette)
+                }
             }
         }
     }
@@ -480,10 +507,19 @@ object ForecastGraphics {
         showDates: Boolean,
         inlineCompactHeader: Boolean,
         separateHeaderRows: Boolean,
+        temperatureTimeline: TemperatureTimeline?,
     ) {
         val mono = Typeface.create("monospace", Typeface.BOLD)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = mono; textAlign = Paint.Align.CENTER }
         val today = parseDateTime(currentTimestamp)?.toLocalDate() ?: LocalDate.now()
+        val temperatureBaseline = when {
+            inlineCompactHeader -> bounds.top + height - max(2f * pixelScale, height * .08f)
+            separateHeaderRows -> bounds.top + height * .96f
+            showHours -> bounds.top + height * .91f
+            else -> bounds.top + height - max(3f * pixelScale, height * .08f)
+        }
+        val resolvedTemperatureSize = temperatureTextSize ?: height * (if (showHours) .24f else .28f) * textScale
+        val compactLabelBounds = mutableMapOf<String, Pair<Float, Float>>()
         points.forEachIndexed { index, point ->
             val dateTime = parseDateTime(point.timestamp)
             val newDay = index == 0 || point.timestamp.take(10) != points[index - 1].timestamp.take(10)
@@ -507,9 +543,14 @@ object ForecastGraphics {
                     bounds.top + max(2f * pixelScale, height * .01f) - paint.fontMetrics.top
                 }
                 val nextDayIndex = ((index + 1) until points.size).firstOrNull { points[it].timestamp.take(10) != point.timestamp.take(10) } ?: points.size
+                val labelX = bounds.left + index * cell + 6f * pixelScale
+                val dayRight = bounds.left + nextDayIndex * cell
+                if (inlineCompactHeader) {
+                    compactLabelBounds[point.timestamp.take(10)] = (labelX + paint.measureText(label) + 2f * pixelScale) to dayRight
+                }
                 canvas.save()
-                canvas.clipRect(bounds.left + index * cell, bounds.top, bounds.left + nextDayIndex * cell, bounds.top + paint.textSize + 4f * pixelScale)
-                canvas.drawText(label, bounds.left + index * cell + 6f * pixelScale, labelBaseline, paint)
+                canvas.clipRect(bounds.left + index * cell, bounds.top, dayRight, bounds.top + paint.textSize + 4f * pixelScale)
+                canvas.drawText(label, labelX, labelBaseline, paint)
                 canvas.restore()
             }
             paint.textAlign = Paint.Align.CENTER
@@ -517,26 +558,69 @@ object ForecastGraphics {
                 paint.color = palette.muted
                 paint.textSize = hourTextSize ?: height * .2f * textScale
                 val hourBaseline = if (separateHeaderRows) bounds.top + height * .58f else bounds.top + height * .55f
-                canvas.drawText(dateTime?.let { "%02d".format(it.hour) } ?: "--", bounds.left + (index + .5f) * cell, hourBaseline, paint)
+                val hourText = dateTime?.let { "%02d".format(it.hour) } ?: "--"
+                val hourOffset = if (temperatureTimeline != null) .5f / point.groupHours else .5f
+                val hourX = max(bounds.left + paint.measureText(hourText) / 2f, bounds.left + (index + hourOffset) * cell)
+                canvas.drawText(hourText, hourX, hourBaseline, paint)
             }
-            if (showTemperatureValues && index % temperatureStep == 0 && !(inlineCompactHeader && newDay)) {
+            if (temperatureTimeline == null && showTemperatureValues && index % temperatureStep == 0 && !(inlineCompactHeader && newDay)) {
                 paint.color = temperatureColor(point.temperature, temperatureThresholds)
-                val desiredSize = if (showHours) height * .24f * textScale else height * .28f * textScale
-                paint.textSize = temperatureTextSize ?: desiredSize
+                paint.textSize = resolvedTemperatureSize
                 val temperature = shortTemperature(point.temperature, unit)
                 val center = bounds.left + (index + .72f) * cell
                 val halfWidth = paint.measureText(temperature) / 2f
                 val textX = center.coerceIn(bounds.left + halfWidth + 3f * pixelScale, bounds.right - halfWidth - 3f * pixelScale)
-                val temperatureBaseline = if (inlineCompactHeader) {
-                    bounds.top + height - max(2f * pixelScale, height * .08f)
-                } else if (separateHeaderRows) {
-                    bounds.top + height * .96f
-                } else if (showHours) {
-                    bounds.top + height * .91f
-                } else {
-                    bounds.top + height - max(3f * pixelScale, height * .08f)
-                }
                 canvas.drawText(temperature, textX, temperatureBaseline, paint)
+            }
+        }
+        if (showTemperatureValues && temperatureTimeline != null) {
+            paint.textSize = resolvedTemperatureSize
+            drawTemperatureLabels(canvas, bounds, cell, unit, pixelScale, temperatureThresholds, temperatureBaseline, paint, temperatureTimeline, compactLabelBounds)
+        }
+    }
+
+    private data class TemperatureLabel(val text: String, val value: Double, val halfWidth: Float, var x: Float)
+
+    private fun drawTemperatureLabels(
+        canvas: Canvas,
+        bounds: RectF,
+        cell: Float,
+        unit: String,
+        pixelScale: Float,
+        thresholds: TemperatureThresholds,
+        baseline: Float,
+        paint: Paint,
+        timeline: TemperatureTimeline,
+        compactLabelBounds: Map<String, Pair<Float, Float>>,
+    ) {
+        val groupedIndices = timeline.labelIndices.groupBy { index ->
+            if (compactLabelBounds.isEmpty()) "" else timeline.hourly[index].timestamp.take(10)
+        }
+        groupedIndices.forEach { (date, indices) ->
+            val (left, right) = compactLabelBounds[date] ?: (bounds.left to bounds.right)
+            if (left >= right) return@forEach
+            val labels = mutableListOf<TemperatureLabel>()
+            var occupiedRight = left
+            var totalWidth = 0f
+            indices.forEach label@{ index ->
+                val value = timeline.hourly[index].temperature ?: return@label
+                val text = shortTemperature(value, unit)
+                val halfWidth = paint.measureText(text) / 2f + 2f * pixelScale
+                if (totalWidth + 2 * halfWidth > right - left) return@label
+                val x = max(bounds.left + timeline.columns[index].center * cell, occupiedRight + halfWidth)
+                labels += TemperatureLabel(text, value, halfWidth, x)
+                occupiedRight = x + halfWidth
+                totalWidth += 2 * halfWidth
+            }
+            var occupiedLeft = right
+            for (index in labels.indices.reversed()) {
+                val label = labels[index]
+                label.x = min(label.x, occupiedLeft - label.halfWidth)
+                occupiedLeft = label.x - label.halfWidth
+            }
+            labels.forEach { label ->
+                paint.color = temperatureColor(label.value, thresholds)
+                canvas.drawText(label.text, label.x, baseline, paint)
             }
         }
     }
@@ -570,7 +654,21 @@ object ForecastGraphics {
         close()
     }
 
-    private fun drawTemperature(canvas: Canvas, bounds: RectF, points: List<HourlyWeather>, palette: ForecastPalette, pixelScale: Float, showApparentTemperature: Boolean, temperatureThresholds: TemperatureThresholds, fixedMinimum: Double?, fixedMaximum: Double?, lightningScale: Float) {
+    private fun drawTemperature(
+        canvas: Canvas,
+        bounds: RectF,
+        points: List<HourlyWeather>,
+        palette: ForecastPalette,
+        pixelScale: Float,
+        showApparentTemperature: Boolean,
+        temperatureThresholds: TemperatureThresholds,
+        fixedMinimum: Double?,
+        fixedMaximum: Double?,
+        lightningScale: Float,
+        timeline: TemperatureTimeline?,
+        columnCount: Int,
+        showTemperatureValues: Boolean,
+    ) {
         val values = points.flatMap { point ->
             if (showApparentTemperature) listOfNotNull(point.temperature, point.apparentTemperature) else listOfNotNull(point.temperature)
         }
@@ -578,8 +676,8 @@ object ForecastGraphics {
         val minimum = fixedMinimum ?: values.min() - 3.0
         val maximum = fixedMaximum ?: values.max() + 3.0
         val span = max(1.0, maximum - minimum)
-        val cell = bounds.width() / points.size
-        fun x(index: Int) = bounds.left + (index + .5f) * cell
+        val cell = bounds.width() / columnCount
+        fun x(index: Int) = bounds.left + (timeline?.columns?.get(index)?.center ?: index + .5f) * cell
         fun y(value: Double) = bounds.top + bounds.height() * .1f + ((maximum - value) / span).toFloat() * bounds.height() * .8f
 
         val grid = Paint().apply { color = palette.grid; strokeWidth = pixelScale * .6f }
@@ -625,7 +723,8 @@ object ForecastGraphics {
             val middleX = (startX + endX) / 2f
             val segment = Path().apply {
                 moveTo(startX, y(start))
-                cubicTo(middleX, y(start), middleX, y(end), endX, y(end))
+                if (timeline == null) cubicTo(middleX, y(start), middleX, y(end), endX, y(end))
+                else lineTo(endX, y(end))
             }
             canvas.drawPath(segment, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
@@ -649,10 +748,28 @@ object ForecastGraphics {
                 strokeCap = Paint.Cap.ROUND
             })
         }
+        val storms = mutableMapOf<Int, Int>()
         points.forEachIndexed { index, point ->
             if (point.weatherCode !in listOf(95, 96, 99) || point.temperature == null) return@forEachIndexed
+            val column = timeline?.columns?.get(index)?.start?.toInt() ?: index
+            val previous = storms[column]
+            if (previous == null || (point.precipitationProbability ?: 0.0) > (points[previous].precipitationProbability ?: 0.0)) {
+                storms[column] = index
+            }
+        }
+        storms.values.forEach { index ->
+            val point = points[index]
+            val temperature = point.temperature ?: return@forEach
             val probability = ((point.precipitationProbability ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
-            drawLightning(canvas, x(index), max(bounds.top + 16f * pixelScale, y(point.temperature) - 16f * pixelScale), (1.2f + probability * 1.4f) * pixelScale * lightningScale)
+            drawLightning(canvas, x(index), max(bounds.top + 16f * pixelScale, y(temperature) - 16f * pixelScale), (1.2f + probability * 1.4f) * pixelScale * lightningScale)
+        }
+        if (showTemperatureValues && timeline != null) {
+            val marker = Paint(Paint.ANTI_ALIAS_FLAG)
+            timeline.labelIndices.forEach { index ->
+                val value = points[index].temperature ?: return@forEach
+                marker.color = temperatureColor(value, temperatureThresholds)
+                canvas.drawCircle(x(index), y(value), 2.8f * pixelScale, marker)
+            }
         }
     }
 
@@ -1566,19 +1683,23 @@ object ForecastGraphics {
         canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(palette.rain, (alpha * 255).toInt()) })
     }
 
-    private fun drawSnow(canvas: Canvas, x: Float, y: Float, size: Float, alpha: Float, palette: ForecastPalette, pixelScale: Float) {
+    private fun drawSnow(canvas: Canvas, x: Float, y: Float, size: Float, alpha: Float, palette: ForecastPalette) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = withAlpha(palette.snow, (alpha * 255).toInt())
-            textAlign = Paint.Align.CENTER
-            textSize = size * 2.15f
-            typeface = Typeface.DEFAULT
+            strokeWidth = size * .25f
+            strokeCap = Paint.Cap.ROUND
         }
-        canvas.drawText("❄", x, y - (paint.ascent() + paint.descent()) / 2f, paint)
+        repeat(3) { arm ->
+            val angle = (arm * PI / 3).toFloat()
+            val dx = cos(angle) * size
+            val dy = sin(angle) * size
+            canvas.drawLine(x - dx, y - dy, x + dx, y + dy, paint)
+        }
     }
 
-    private fun drawHail(canvas: Canvas, x: Float, y: Float, size: Float, alpha: Float, palette: ForecastPalette, pixelScale: Float) {
+    private fun drawHail(canvas: Canvas, x: Float, y: Float, size: Float, alpha: Float, palette: ForecastPalette) {
         val path = Path().apply { moveTo(x, y - size * 1.35f); lineTo(x + size * .78f, y); lineTo(x, y + size * 1.35f); lineTo(x - size * .78f, y); close() }
-        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(palette.snow, (alpha * 255).toInt()); style = Paint.Style.FILL_AND_STROKE; strokeWidth = 1.1f * pixelScale })
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(palette.snow, (alpha * 255).toInt()) })
     }
 
     private fun drawLightning(canvas: Canvas, x: Float, y: Float, scale: Float) {
