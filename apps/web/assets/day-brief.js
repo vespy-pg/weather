@@ -25,10 +25,7 @@ export function adjacentForecastDate(dates, selectedDate, direction) {
   return index < 0 ? null : dates[index + direction] ?? null;
 }
 
-export function sunMarkerMinutes(date, sunrise, sunset, timezone, now = new Date()) {
-  const rise = Date.parse(`1970-01-01T${String(sunrise || '').slice(11, 16)}:00Z`);
-  const set = Date.parse(`1970-01-01T${String(sunset || '').slice(11, 16)}:00Z`);
-  if (!Number.isFinite(rise) || !Number.isFinite(set)) return null;
+export function currentDayMinutes(date, timezone, now = new Date()) {
   let parts;
   try {
     parts = new Intl.DateTimeFormat('en-CA', {
@@ -40,10 +37,12 @@ export function sunMarkerMinutes(date, sunrise, sunset, timezone, now = new Date
   }
   const value = type => parts.find(part => part.type === type)?.value;
   if (`${value('year')}-${value('month')}-${value('day')}` !== date) return null;
-  const minute = Number(value('hour')) * 60 + Number(value('minute'));
-  const riseMinute = (rise / 60000) % 1440;
-  const setMinute = (set / 60000) % 1440;
-  return minute >= riseMinute && minute <= setMinute ? minute : null;
+  return Number(value('hour')) * 60 + Number(value('minute'));
+}
+
+export function moonArcProgress(minute, rise) {
+  const minutesSinceRise = ((minute - rise) % 1440 + 1440) % 1440;
+  return minutesSinceRise <= 720 ? minutesSinceRise / 720 : null;
 }
 
 export function aggregate(values, mode = 'average') {

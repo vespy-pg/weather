@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {adjacentForecastDate, aggregate, dateAtTimelinePosition, daylightComparison, moonPhase, pointsForDate, sunMarkerMinutes} from './day-brief.js';
+import {adjacentForecastDate, aggregate, currentDayMinutes, dateAtTimelinePosition, daylightComparison, moonArcProgress, moonPhase, pointsForDate} from './day-brief.js';
 
 test('selects the day represented by a settled timeline position', () => {
   const points = [
@@ -21,11 +21,20 @@ test('moves between forecast days only within the available range', () => {
   assert.equal(adjacentForecastDate(dates, dates[2], 1), null);
 });
 
-test('sun marker follows local daylight time and disappears at night or on other days', () => {
-  const args = ['2026-06-21', '2026-06-21T04:30', '2026-06-21T21:00', 'Europe/Warsaw'];
-  assert.equal(sunMarkerMinutes(...args, new Date('2026-06-21T10:00:00Z')), 720);
-  assert.equal(sunMarkerMinutes(...args, new Date('2026-06-21T00:00:00Z')), null);
-  assert.equal(sunMarkerMinutes(...args, new Date('2026-06-22T10:00:00Z')), null);
+test('positions both sky markers on the current local day, including overnight', () => {
+  const args = ['2026-06-21', 'Europe/Warsaw'];
+  assert.equal(currentDayMinutes(...args, new Date('2026-06-21T10:00:00Z')), 720);
+  assert.equal(currentDayMinutes(...args, new Date('2026-06-20T22:00:00Z')), 0);
+  assert.equal(currentDayMinutes(...args, new Date('2026-06-21T22:00:00Z')), null);
+});
+
+test('the moon marker follows the same arc across midnight until moonset', () => {
+  const rise = 22 * 60;
+  assert.equal(moonArcProgress(rise - 1, rise), null);
+  assert.equal(moonArcProgress(rise, rise), 0);
+  assert.equal(moonArcProgress(4 * 60, rise), .5);
+  assert.equal(moonArcProgress(10 * 60, rise), 1);
+  assert.equal(moonArcProgress(10 * 60 + 1, rise), null);
 });
 
 test('aggregates only available numeric readings', () => {

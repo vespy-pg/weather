@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {forecastSkyLayout, groupHourlyForecast, hoursPerGroup, resistedHistoryPosition, stopTimelineAtNow, temperatureRange, timelineCurrentIndex, timelineHourlyWindow, withinTimelineMagnet} from './forecast-view.js';
+import {forecastSkyLayout, groupHourlyForecast, hourlyPlotColumns, hoursPerGroup, resistedHistoryPosition, stopTimelineAtNow, temperatureLabelIndices, temperatureRange, timelineCurrentIndex, timelineHourlyWindow, withinTimelineMagnet} from './forecast-view.js';
 
 test('selects progressively finer time groups as the timeline is enlarged', () => {
   assert.deepEqual([.25, .3, .5, .75, 1, 2].map(hoursPerGroup), [12, 6, 4, 3, 2, 1]);
@@ -47,6 +47,30 @@ test('keeps grouped forecast buckets inside calendar days', () => {
   ], 6);
   assert.equal(grouped.length, 2);
   assert.deepEqual(grouped.map(point => point.temperature), [11, 15]);
+});
+
+test('places every hourly sample inside its own grouped column, including partial columns', () => {
+  const hourly = ['22', '23', '00', '01', '02', '03'].map((hour, index) => ({
+    timestamp: `2026-09-${index < 2 ? '12' : '13'}T${hour}:00`
+  }));
+  const plot = hourlyPlotColumns(groupHourlyForecast(hourly, 3));
+  assert.deepEqual(plot.map(({start}) => start), [0, .5, 1, 1 + 1 / 3, 1 + 2 / 3, 2]);
+  assert.deepEqual(plot.map(({center}) => center), [.25, .75, 1 + 1 / 6, 1.5, 1 + 5 / 6, 2.5]);
+});
+
+test('selects one to three extrema for each daylight period and each night across midnight', () => {
+  const hourly = [
+    ['12T19:00', 8], ['12T21:00', 9], ['12T23:00', 12],
+    ['13T01:00', 2], ['13T04:00', 1], ['13T06:00', 3],
+    ['13T07:00', 4], ['13T09:00', 7], ['13T11:00', 9], ['13T14:00', 8], ['13T16:00', 7], ['13T18:00', 6],
+    ['13T19:00', 10], ['13T20:00', null]
+  ].map(([timestamp, temperature]) => ({timestamp: `2026-09-${timestamp}`, temperature}));
+  const days = ['2026-09-12', '2026-09-13'].map(date => ({
+    date, sunrise: `${date}T06:30`, sunset: `${date}T18:30`
+  }));
+  assert.deepEqual(temperatureLabelIndices(hourly, days, 1), [4, 8, 12]);
+  assert.deepEqual(temperatureLabelIndices(hourly, days, 2), [0, 4, 8, 9, 12]);
+  assert.deepEqual(temperatureLabelIndices(hourly, days, 3), [0, 3, 4, 7, 8, 10, 12]);
 });
 
 test('selects three historical days without shortening the future forecast', () => {

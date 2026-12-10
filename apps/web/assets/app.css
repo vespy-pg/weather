@@ -12,6 +12,8 @@
   --chart-text: #e7edf7;
   --chart-day-band: rgba(88, 166, 255, .1);
   --chart-night-band: rgba(0, 0, 0, .68);
+  --sky-sun-color: #ffc83d;
+  --sky-moon-color: #c2d2ff;
   --chart-night-cutout: #080c12;
   --chart-hour-grid: rgba(154, 164, 178, .1);
   --chart-day-separator: rgba(154, 164, 178, .72);
@@ -49,6 +51,8 @@
   --chart-text: #172234;
   --chart-day-band: rgba(255, 195, 54, .08);
   --chart-night-band: rgba(56, 77, 108, .14);
+  --sky-sun-color: #995b00;
+  --sky-moon-color: #435c96;
   --chart-night-cutout: #d9e1eb;
   --chart-hour-grid: rgba(70, 91, 120, .14);
   --chart-day-separator: rgba(70, 91, 120, .58);
@@ -252,15 +256,24 @@ html[data-share-prompt="collapsed"] .share-forecast { display: none; }
 .sun-comparison-row b, .sun-comparison-row em { color: var(--sun-color); font: 800 10px/1 ui-monospace, monospace; font-style: normal; }
 .sun-comparison-row b::before { color: var(--muted); content: "↑ "; }
 .sun-comparison-row em::before { color: var(--muted); content: "↓ "; }
-.sun-comparison { position: relative; width: 100%; height: 132px; overflow: hidden; border-radius: 8px; background: linear-gradient(#101a2a 0 83%, #18232d 83%); }
-.sun-comparison svg { display: block; width: 100%; height: 100%; }
-.sun-marker, .moon-marker { position: absolute; width: 20px; height: 20px; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
-.sun-marker { background: #ffc83d; box-shadow: 0 0 0 7px rgba(255, 200, 61, .15); }
-.moon-marker { width: 18px; height: 18px; background: #c2d2ff; box-shadow: 0 0 0 7px rgba(194, 210, 255, .15); }
+.sky-chart { position: relative; width: 100%; height: 132px; overflow: hidden; border-radius: 8px; background: var(--chart-surface); }
+.sky-chart svg { display: block; width: 100%; height: 100%; }
+.sky-chart-day { fill: var(--chart-day-band); }
+.sky-chart-night { fill: var(--chart-night-band); }
+.sky-chart-ground { fill: color-mix(in srgb, var(--chart-surface) 84%, var(--chart-muted)); }
+.sky-chart-ticks { fill: none; stroke: #8d98aa; stroke-opacity: .3; }
+.sky-chart-ticks path { vector-effect: non-scaling-stroke; }
+.sky-chart-hours { position: relative; height: 16px; margin: 4px 0 8px; color: var(--muted); font: 700 10px/16px ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+.sky-chart-hours span { position: absolute; transform: translateX(-50%); }
+.sky-chart-hours span:first-child { transform: none; }
+.sky-chart-hours span:last-child { transform: translateX(-100%); }
+.sun-marker, .moon-marker { position: absolute; left: clamp(10px, var(--marker-x), calc(100% - 10px)); width: 20px; height: 20px; border-radius: 50%; transform: translate(-50%, -50%); }
+.sun-marker { background: var(--sky-sun-color); box-shadow: 0 0 0 7px color-mix(in srgb, var(--sky-sun-color) 15%, transparent); }
+.moon-marker { width: 18px; height: 18px; background: var(--sky-moon-color); box-shadow: 0 0 0 7px color-mix(in srgb, var(--sky-moon-color) 15%, transparent); }
+.sky-chart .below-horizon { opacity: .46; box-shadow: none; }
 .sun-comparison-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 14px; margin-top: 9px; color: var(--muted); font-size: 11px; }
 .sun-comparison-meta b { color: #ffc83d; }
-.moon-chart { position: relative; width: 100%; height: 132px; margin-top: 8px; overflow: hidden; border-radius: 8px; background: linear-gradient(#0b1220 0 90%, #18232d 90%); }
-.moon-path { display: block; width: 100%; height: 100%; }
+.moon-chart { margin-top: 8px; }
 .moon-calendar { display: flex; gap: 9px; margin-top: 10px; padding-bottom: 5px; overflow-x: auto; }
 .moon-day { flex: 0 0 42px; text-align: center; }
 .moon-icon { display: block; width: 30px; height: 30px; margin: auto; font: 25px/30px sans-serif; filter: drop-shadow(0 0 5px rgba(194,210,255,.25)); }

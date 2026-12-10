@@ -1,10 +1,10 @@
-const CACHE_NAME = 'weather-shell-v63';
+const CACHE_NAME = 'weather-shell-v67';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
-  '/assets/app.css?v=67',
-  '/assets/app.js?v=61',
+  '/assets/app.css?v=69',
+  '/assets/app.js?v=65',
   '/assets/analytics.js',
   '/assets/alert-state.js',
   '/assets/embed-options.js',

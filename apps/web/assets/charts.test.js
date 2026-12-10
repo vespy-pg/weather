@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {drawForecastSky} from './charts.js';
+import {drawForecastSky, drawWeatherChart} from './charts.js';
 
 function forecastCanvas() {
   const fills = [];
   const fillRects = [];
   const labels = [];
+  const vertices = [];
+  const dots = [];
   const context = {
-    arc() {},
+    arc(...values) { dots.push(values); },
     beginPath() {},
     bezierCurveTo() {},
     clearRect() {},
@@ -16,14 +18,16 @@ function forecastCanvas() {
     createLinearGradient() { return {addColorStop() {}}; },
     fill() { fills.push(this.fillStyle); },
     fillRect(...values) { fillRects.push(values); },
-    fillText(text) { labels.push({text, color: this.fillStyle}); },
-    lineTo() {},
+    fillText(text, x, y) { labels.push({text, color: this.fillStyle, x, y}); },
+    lineTo(...values) { vertices.push(values); },
+    measureText(text) { return {width: text.length * 6}; },
     moveTo() {},
     quadraticCurveTo() {},
     rect() {},
     restore() {},
     save() {},
     scale() {},
+    setLineDash() {},
     stroke() {},
     strokeText() {}
   };
@@ -31,8 +35,37 @@ function forecastCanvas() {
     getBoundingClientRect() { return {width: 100, height: 100}; },
     getContext() { return context; }
   };
-  return {canvas, fills, fillRects, labels};
+  return {canvas, fills, fillRects, labels, vertices, dots};
 }
+
+test('keeps the warmer hour on the curve when a colder hour is labeled in the same column', () => {
+  const {canvas, labels, vertices, dots} = forecastCanvas();
+  globalThis.window = {devicePixelRatio: 1};
+  globalThis.document = {documentElement: {dataset: {theme: 'dark'}}};
+  globalThis.getComputedStyle = () => ({getPropertyValue: () => ''});
+  drawWeatherChart(canvas, [{temperature: 6}, {temperature: 14}], [], {
+    timeline: true,
+    interactive: false,
+    rightPadding: 0,
+    columnCount: 1,
+    hourlyColumns: [{start: 0, center: .25}, {start: .5, center: .75}],
+    temperatureLabelIndices: [0],
+    temperatureRange: {minimum: 0, maximum: 20}
+  });
+  assert.ok(vertices.some(([x, y]) => x === 25 && y === 70));
+  assert.ok(vertices.some(([x, y]) => x === 75 && Math.abs(y - 30) < .001));
+  assert.deepEqual(dots.map(([x, y]) => [x, y]), [[25, 70]]);
+  assert.deepEqual(labels, []);
+
+  drawForecastSky(canvas, [{timestamp: '2026-09-15T12:00', temperature: 10}], [], {
+    showDayLabels: false,
+    showHours: false,
+    rightPadding: 0,
+    temperatureY: 40,
+    temperatureLabels: [{value: 6, column: .25}, {value: 14, column: .75}]
+  });
+  assert.deepEqual(labels.map(({text, x, y}) => [text, x, y]), [['6°', 25, 40], ['14°', 75, 40]]);
+});
 
 function drawWithPrecipitationLane(precipitationLaneTop) {
   const {canvas, fillRects} = forecastCanvas();

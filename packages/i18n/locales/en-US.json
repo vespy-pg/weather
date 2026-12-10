@@ -220,6 +220,8 @@
   "dayBrief.sunshine": "Sunshine",
   "dayBrief.uvMaximum": "Maximum UV",
   "dayBrief.moonApproximate": "Moonrise and moonset are approximate.",
+  "dayBrief.aboveHorizon": "Above the horizon",
+  "dayBrief.belowHorizon": "Below the horizon",
   "dayBrief.nextMoonPhases": "Next 30 days",
   "dayBrief.moonNew": "New moon",
   "dayBrief.moonWaxingCrescent": "Waxing crescent",

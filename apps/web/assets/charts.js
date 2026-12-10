@@ -640,31 +640,37 @@ export function drawForecastSky(canvas, points, days = [], options = {}) {
   const hourY = configuredNumber(options.hourY, 24);
   const temperatureY = configuredNumber(options.temperatureY, 36);
   const currentDate = String(options.currentTimestamp || points[0]?.timestamp || '').slice(0, 10);
+  const temperatureFont = `700 ${temperatureFontSize}px ui-monospace, monospace`;
+  const paintTemperatureLabel = (label, value, x) => {
+    context.save();
+    context.fillStyle = temperatureColor(value);
+    context.font = temperatureFont;
+    context.lineJoin = 'round';
+    const whiteTemperature = roundedTemperatureCelsius(value) <= (temperatureThresholds?.deepFrost ?? -12);
+    if (!isLightTheme() || whiteTemperature) {
+      context.miterLimit = 2;
+      context.strokeStyle = chartColor('--chart-temperature-label-outline', 'rgba(5, 9, 15, .92)');
+      context.lineWidth = isLightTheme() ? Math.max(1.4, temperatureFontSize * .14) : Math.max(2, temperatureFontSize * .28);
+      context.strokeText(label, x, temperatureY);
+    }
+    context.fillText(label, x, temperatureY);
+    context.restore();
+  };
   context.font = `700 ${hourFontSize}px ui-monospace, monospace`;
   context.textAlign = 'center';
   points.forEach((point, index) => {
     const x = padding.left + (index + .5) * columnWidth;
     if (options.showHours !== false) {
       context.fillStyle = chartColor('--chart-muted', '#8d98aa');
-      context.fillText(String(point.timestamp).slice(11, 13), x, hourY);
+      const label = String(point.timestamp).slice(11, 13);
+      const hourX = options.alignHoursToFirstSample
+        ? Math.max(padding.left + context.measureText(label).width / 2, padding.left + (index + .5 / (point.groupHours || 1)) * columnWidth)
+        : x;
+      context.fillText(label, hourX, hourY);
     }
     const numericTemperature = numericValue(point.temperature);
-    if (options.showHourlyTemperatures !== false && index % temperatureStep === 0 && numericTemperature !== null) {
-      const label = shortTemperature(numericTemperature);
-      context.fillStyle = temperatureColor(numericTemperature);
-      context.font = `700 ${temperatureFontSize}px ui-monospace, monospace`;
-      context.save();
-      context.lineJoin = 'round';
-      const whiteTemperature = roundedTemperatureCelsius(numericTemperature) <= (temperatureThresholds?.deepFrost ?? -12);
-      if (!isLightTheme() || whiteTemperature) {
-        context.miterLimit = 2;
-        context.strokeStyle = chartColor('--chart-temperature-label-outline', 'rgba(5, 9, 15, .92)');
-        context.lineWidth = isLightTheme() ? Math.max(1.4, temperatureFontSize * .14) : Math.max(2, temperatureFontSize * .28);
-        context.strokeText(label, x, temperatureY);
-      }
-      context.fillText(label, x, temperatureY);
-      context.restore();
-      context.font = `700 ${hourFontSize}px ui-monospace, monospace`;
+    if (!options.temperatureLabels && options.showHourlyTemperatures !== false && index % temperatureStep === 0 && numericTemperature !== null) {
+      paintTemperatureLabel(shortTemperature(numericTemperature), numericTemperature, x);
     }
     const date = String(point.timestamp).slice(0, 10);
     const previousDate = String(points[index - 1]?.timestamp || '').slice(0, 10);
@@ -699,6 +705,24 @@ export function drawForecastSky(canvas, points, days = [], options = {}) {
     context.font = `700 ${hourFontSize}px ui-monospace, monospace`;
     context.textAlign = 'center';
   });
+  if (options.showHourlyTemperatures === false || !options.temperatureLabels?.length) return;
+  context.font = temperatureFont;
+  let occupiedRight = padding.left;
+  const labels = options.temperatureLabels.map(({value, column}) => {
+    const text = shortTemperature(value);
+    const halfWidth = context.measureText(text).width / 2 + 3;
+    const x = Math.max(padding.left + column * columnWidth, occupiedRight + halfWidth);
+    occupiedRight = x + halfWidth;
+    return {text, value, x, halfWidth};
+  });
+  // Keep the labels in the original row, nudging them only when their text would overlap.
+  let occupiedLeft = width - padding.right;
+  for (let index = labels.length - 1; index >= 0; index--) {
+    const label = labels[index];
+    label.x = Math.min(label.x, occupiedLeft - label.halfWidth);
+    occupiedLeft = label.x - label.halfWidth;
+  }
+  labels.forEach(({text, value, x}) => paintTemperatureLabel(text, value, x));
 }
 
 function approximateSunTimes(dayTimestamp) {
@@ -933,7 +957,9 @@ export function drawWeatherChart(canvas, points, days = [], options = {}) {
   const padding = {left: options.timeline ? 0 : 30, right: rightPadding, top: options.timeline ? 0 : 24, bottom: options.timeline ? 0 : 22};
   const plotWidth = width - padding.left - padding.right;
   const plotHeight = height - padding.top - padding.bottom;
-  const columnWidth = plotWidth / points.length;
+  const columnWidth = plotWidth / (options.columnCount || points.length);
+  const hourlyColumns = options.hourlyColumns;
+  const pointXAt = index => padding.left + (hourlyColumns?.[index]?.center ?? index + .5) * columnWidth;
   const visualScale = Math.max(.7, Math.min(1.6, Number(options.visualScale) || 1));
   const configuredAreaOpacity = Number(options.apparentAreaOpacity);
   const apparentAreaOpacity = Number.isFinite(configuredAreaOpacity) ? Math.max(0, Math.min(1, configuredAreaOpacity)) : .18;
@@ -999,11 +1025,12 @@ export function drawWeatherChart(canvas, points, days = [], options = {}) {
         drawing = false;
         return;
       }
-      const pointX = padding.left + (index + .5) * columnWidth;
+      const pointX = pointXAt(index);
       const pointY = y(value);
       if (!drawing) {
-        context.moveTo(options.timeline ? padding.left : pointX, pointY);
-        if (options.timeline) context.lineTo(pointX, pointY);
+        const extendToEdge = options.timeline && index === 0;
+        context.moveTo(extendToEdge ? padding.left : pointX, pointY);
+        if (extendToEdge) context.lineTo(pointX, pointY);
         drawing = true;
         return;
       }
@@ -1011,7 +1038,7 @@ export function drawWeatherChart(canvas, points, days = [], options = {}) {
         context.lineTo(pointX, pointY);
         return;
       }
-      const nextX = padding.left + (index + 1.5) * columnWidth;
+      const nextX = pointXAt(index + 1);
       const nextY = y(values[index + 1]);
       context.quadraticCurveTo(pointX, pointY, (pointX + nextX) / 2, (pointY + nextY) / 2);
     });
@@ -1052,8 +1079,8 @@ export function drawWeatherChart(canvas, points, days = [], options = {}) {
       const apparentStart = displayedApparentTemperatures[index];
       const apparentEnd = displayedApparentTemperatures[index + 1];
       if ([actualStart, actualEnd, apparentStart, apparentEnd].some(value => value === null)) continue;
-      const startX = padding.left + (index + .5) * columnWidth;
-      const endX = padding.left + (index + 1.5) * columnWidth;
+      const startX = pointXAt(index);
+      const endX = pointXAt(index + 1);
       const averageDifference = (apparentStart + apparentEnd - actualStart - actualEnd) / 2;
       context.fillStyle = averageDifference >= 0
         ? `rgba(242, 142, 62, ${apparentAreaOpacity})`
@@ -1072,7 +1099,7 @@ export function drawWeatherChart(canvas, points, days = [], options = {}) {
     context.beginPath();
     context.rect(padding.left, clipTop, plotWidth, clipHeight);
     context.clip();
-    traceLine(displayedTemperatures, temperatureY, true);
+    traceLine(displayedTemperatures, temperatureY, !hourlyColumns);
     if (isLightTheme()) {
       context.strokeStyle = 'rgba(31, 48, 70, .32)';
       context.lineWidth = 5;
@@ -1091,11 +1118,17 @@ export function drawWeatherChart(canvas, points, days = [], options = {}) {
     });
     temperatureGradient.addColorStop(1, temperatureColor(range.minimum));
     strokeTemperature(temperatureGradient, padding.top, plotHeight);
+    const storms = new Map();
     points.forEach((point, index) => {
       const code = numericValue(point.weatherCode);
       if (![95, 96, 99].includes(code) || displayedTemperatures[index] === null) return;
       const probability = Math.max(0, Math.min(100, numericValue(point.precipitationProbability) ?? 0));
-      const pointX = padding.left + (index + .5) * columnWidth;
+      const slot = hourlyColumns ? Math.floor(hourlyColumns[index].start) : index;
+      const previous = storms.get(slot);
+      if (!previous || probability > previous.probability) storms.set(slot, {index, probability});
+    });
+    storms.forEach(({index, probability}) => {
+      const pointX = pointXAt(index);
       const lineY = temperatureY(displayedTemperatures[index]);
       const lightningScale = (.55 + probability / 100 * 1.25) * visualScale;
       drawLightning(
@@ -1105,6 +1138,14 @@ export function drawWeatherChart(canvas, points, days = [], options = {}) {
         .2 + probability / 100 * .8,
         lightningScale
       );
+    });
+    (options.temperatureLabelIndices || []).forEach(index => {
+      const value = displayedTemperatures[index];
+      if (value === null) return;
+      context.fillStyle = temperatureColor(value);
+      context.beginPath();
+      context.arc(pointXAt(index), temperatureY(value), 2.8, 0, Math.PI * 2);
+      context.fill();
     });
   } else {
     strokeTemperature('#f28e55', padding.top, zeroY - padding.top);
@@ -1123,7 +1164,10 @@ export function drawWeatherChart(canvas, points, days = [], options = {}) {
 
   if (options.interactive !== false) installChartTooltip(canvas, relativeX => {
     if (relativeX < padding.left || relativeX > width - padding.right) return null;
-    const index = Math.max(0, Math.min(points.length - 1, Math.floor((relativeX - padding.left) / columnWidth)));
+    const column = (relativeX - padding.left) / columnWidth;
+    const index = hourlyColumns
+      ? Math.max(0, hourlyColumns.findLastIndex(hour => hour.start <= column))
+      : Math.max(0, Math.min(points.length - 1, Math.floor(column)));
     const point = points[index];
     return {
       title: formatForecastDate(point.timestamp, {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}),

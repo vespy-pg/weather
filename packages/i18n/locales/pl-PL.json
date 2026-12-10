@@ -220,6 +220,8 @@
   "dayBrief.sunshine": "Słonecznie",
   "dayBrief.uvMaximum": "Maksymalne UV",
   "dayBrief.moonApproximate": "Wschód i zachód Księżyca są przybliżone.",
+  "dayBrief.aboveHorizon": "Nad horyzontem",
+  "dayBrief.belowHorizon": "Pod horyzontem",
   "dayBrief.nextMoonPhases": "Następne 30 dni",
   "dayBrief.moonNew": "Nów",
   "dayBrief.moonWaxingCrescent": "Przybywający sierp",
