@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.abs
 
 class WeatherScreenTest {
     @Test
@@ -40,14 +42,27 @@ class WeatherScreenTest {
         val newMoon = moonPhase(LocalDate.of(2000, 1, 6))
         val fullMoon = moonPhase(LocalDate.of(2000, 1, 21))
 
-        assertTrue(newMoon < .04)
+        assertTrue(newMoon < .04 || newMoon > .96)
         assertTrue(fullMoon in 0.48..0.55)
     }
 
     @Test
-    fun `moon times wrap safely across midnight`() {
-        assertEquals(30, normalizeMinutes(1470))
-        assertEquals(1410, normalizeMinutes(-30))
+    fun `moon samples follow the local horizon across midnight`() {
+        // Reference for Warsaw: https://www.timeanddate.com/moon/poland/warsaw?month=12
+        val orbit = moonDay(LocalDate.of(2026, 12, 18), 52.23, 21.01, ZoneId.of("Europe/Warsaw"))
+        val rise = requireNotNull(orbit.rise)
+        val set = requireNotNull(orbit.set)
+        assertTrue(abs(set.minute - 27) <= 5 && abs(set.azimuth - 278) <= 3)
+        assertTrue(abs(rise.minute - 701) <= 5 && abs(rise.azimuth - 77) <= 3)
+        assertTrue(abs(requireNotNull(orbit.highest).altitude - 46.7) <= 1)
+        assertTrue(orbit.samples.first().altitude > 0)
+    }
+
+    @Test
+    fun `winter solar arc stays near the shortest day and summer arc uses the chart height`() {
+        val peaks = sunPeakFractions(52.23, 27_610.0, 27_550.0, 60_550.0)
+        assertTrue(peaks[1] - peaks[0] < .02)
+        assertTrue(peaks[2] > .8)
     }
 
     @Test

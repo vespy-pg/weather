@@ -11,13 +11,25 @@ internal class TemperatureTimeline(
     groups: List<HourlyWeather>,
     days: List<DailyWeather>,
     labelsPerPeriod: Int,
+    labelEveryColumn: Boolean = false,
 ) {
     val columns = groups.flatMapIndexed { column, group ->
         List(group.groupHours) { hour ->
             HourlyPlotColumn(column + hour.toFloat() / group.groupHours, column + (hour + .5f) / group.groupHours)
         }
     }
-    val labelIndices = temperatureLabelIndices(hourly, days, labelsPerPeriod)
+    val labelIndices = temperatureLabelIndices(hourly, days, labelsPerPeriod).let { preferred ->
+        if (!labelEveryColumn) preferred else {
+            val extrema = preferred.toSet()
+            var start = 0
+            groups.mapNotNull { group ->
+                val indices = start until (start + group.groupHours)
+                start += group.groupHours
+                indices.firstOrNull { it in extrema }
+                    ?: indices.firstOrNull { hourly[it].temperature?.isFinite() == true }
+            }
+        }
+    }
 
     fun pointAt(column: Float): HourlyWeather? =
         hourly.getOrNull(columns.indexOfLast { it.start <= column })

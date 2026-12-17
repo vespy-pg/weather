@@ -142,7 +142,7 @@ import java.net.URL
 import java.time.LocalDateTime
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.temporal.ChronoUnit
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
@@ -581,7 +581,7 @@ private fun ForecastTimeline(
     }
     val points = remember(hourly, groupHours) { hourly.groupByHours(groupHours) }
     val temperatureTimeline = remember(hourly, points, forecast.daily, groupHours) {
-        TemperatureTimeline(hourly, points, forecast.daily, (12 / groupHours).coerceIn(1, 3))
+        TemperatureTimeline(hourly, points, forecast.daily, (12 / groupHours).coerceIn(1, 3), labelEveryColumn = true)
     }
     val temperatureRange = remember(hourly, settings.showApparentTemperature) {
         hourly.flatMap { point ->
@@ -1102,6 +1102,7 @@ private fun ForecastTimeline(
                     points = hourly.filter { it.timestamp.take(10) == date },
                     daily = forecast.daily.firstOrNull { it.date == date },
                     latitude = forecast.location.latitude,
+                    longitude = forecast.location.longitude,
                     timezone = forecast.location.timezone,
                     temperatureUnit = temperatureUnit,
                     compact = landscape,
@@ -1780,6 +1781,7 @@ private fun ForecastDayBrief(
     points: List<HourlyWeather>,
     daily: DailyWeather?,
     latitude: Double,
+    longitude: Double,
     timezone: String,
     temperatureUnit: String,
     compact: Boolean,
@@ -1808,6 +1810,15 @@ private fun ForecastDayBrief(
     val longestDay = estimatedDaylightSeconds("${LocalDate.parse(date).year}-06-21", latitude)
     val shortest = min(shortestDay, longestDay)
     val longest = max(shortestDay, longestDay)
+    val localDate = LocalDate.parse(date)
+    val zone = remember(timezone) { runCatching { ZoneId.of(timezone) }.getOrElse { ZoneId.systemDefault() } }
+    val localNow by produceState(initialValue = ZonedDateTime.now(zone), zone) {
+        while (true) {
+            value = ZonedDateTime.now(zone)
+            delay(60_000)
+        }
+    }
+    val minuteNow = localNow.takeIf { it.toLocalDate() == localDate }?.let { it.hour * 60 + it.minute }
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 6.dp else 8.dp, vertical = 8.dp),
         shape = RoundedCornerShape(9.dp),
@@ -1864,12 +1875,14 @@ private fun ForecastDayBrief(
                 ))
             }
             DayBriefSection(stringResource(R.string.day_brief_sun)) {
-                SunlightComparison(date, daily?.sunrise, daily?.sunset, dayLength, shortest, longest, timezone)
+                SunlightComparison(daily?.sunrise, daily?.sunset, dayLength, shortest, longest, latitude, minuteNow)
                 DayBriefRow(stringResource(R.string.daylight), durationText(dayLength), stringResource(R.string.sunshine), durationText(daily?.sunshineDuration), Color(0xFFFFC83D), Color(0xFFFFA928))
                 DayBriefRow(stringResource(R.string.uv_max), daily?.uvIndexMaximum?.let { String.format(locale, "%.1f", it) } ?: "-", stringResource(R.string.sun_window), "$sunrise - $sunset", uvColor(daily?.uvIndexMaximum), Color(0xFFFFC83D))
             }
             DayBriefSection(stringResource(R.string.moon_path)) {
-                MoonPanel(LocalDate.parse(date), clockMinutes(daily?.sunrise) ?: 360)
+                val orbit = remember(localDate, latitude, longitude, zone) { moonDay(localDate, latitude, longitude, zone) }
+                val current = minuteNow?.let { moonPosition(it, localNow.toInstant(), latitude, longitude) }
+                MoonPanel(localDate, orbit, current, clockMinutes(daily?.sunrise), clockMinutes(daily?.sunset))
             }
         }
     }
@@ -1920,15 +1933,17 @@ private fun DayBriefTemperatureMetric(label: String, low: Double?, high: Double?
 }
 
 @Composable
-private fun SunlightComparison(date: String, sunrise: String?, sunset: String?, dayLength: Double, shortestDay: Double, longestDay: Double, timezone: String) {
+private fun SunlightComparison(
+    sunrise: String?,
+    sunset: String?,
+    dayLength: Double,
+    shortestDay: Double,
+    longestDay: Double,
+    latitude: Double,
+    markerMinute: Int?,
+) {
     val sunriseMinutes = clockMinutes(sunrise) ?: return
     val sunsetMinutes = clockMinutes(sunset) ?: return
-    val localNow by produceState(initialValue = runCatching { LocalDateTime.now(ZoneId.of(timezone)) }.getOrElse { LocalDateTime.now() }, timezone) {
-        while (true) {
-            value = runCatching { LocalDateTime.now(ZoneId.of(timezone)) }.getOrElse { LocalDateTime.now() }
-            delay(60_000)
-        }
-    }
     val aboveShortest = (dayLength - shortestDay).coerceAtLeast(0.0)
     val belowLongest = (longestDay - dayLength).coerceAtLeast(0.0)
     val shortestDifference = (aboveShortest / 120).toInt()
@@ -1952,8 +1967,7 @@ private fun SunlightComparison(date: String, sunrise: String?, sunset: String?, 
                     Text("${formatClockMinutes(rise)} - ${formatClockMinutes(set)}", color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            val markerMinute = if (localNow.toLocalDate().toString() == date) localNow.hour * 60 + localNow.minute else null
-            SunPathChart(rows, domain.first, domain.last, markerMinute)
+            SunPathChart(rows, domain.first, domain.last, markerMinute, sunPeakFractions(latitude, dayLength, shortestDay, longestDay))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 listOf(domain.first, (domain.first + domain.last) / 2, domain.last).forEach { Text(formatClockMinutes(it), color = Muted, fontSize = 8.sp) }
             }
@@ -1983,21 +1997,34 @@ private fun SunlightComparison(date: String, sunrise: String?, sunset: String?, 
 }
 
 @Composable
-private fun MoonPanel(date: LocalDate, sunriseMinutes: Int) {
-    val phase = moonPhase(date)
-    val moonrise = normalizeMinutes(sunriseMinutes + (phase * 1440).roundToInt())
-    val moonset = normalizeMinutes(moonrise + 720)
+private fun MoonPanel(date: LocalDate, orbit: MoonDay, current: MoonPosition?, sunrise: Int?, sunset: Int?) {
+    val marker = current ?: orbit.highest
+    val phase = marker?.phase ?: orbit.phase
     val illumination = ((1 - cos(2 * PI * phase)) / 2 * 100).roundToInt()
+    val moonColor = MaterialTheme.colorScheme.onSurface
+    val riseLabel = stringResource(R.string.moonrise)
+    val highestLabel = stringResource(R.string.moon_highest)
+    val setLabel = stringResource(R.string.moonset)
     Column(modifier = Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            MoonPhaseIcon(phase, Modifier.size(34.dp))
-            Column(Modifier.padding(start = 9.dp).weight(1f)) {
-                Text(stringResource(R.string.moon_path), color = Color(0xFFC2D2FF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("${moonPhaseName(phase)} - $illumination%", color = Muted, fontSize = 10.sp)
-            }
-            Text("~${formatClockMinutes(moonrise)} - ~${formatClockMinutes(moonset)}", color = Color(0xFFC2D2FF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            MoonPhaseIcon(phase, Modifier.size(30.dp))
+            Text("${moonPhaseName(phase)} · $illumination%", color = moonColor, fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 9.dp))
         }
-        MoonPathChart(moonrise, phase)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            listOf(riseLabel to orbit.rise, highestLabel to orbit.highest, setLabel to orbit.set).forEach { (label, event) ->
+                DayBriefMetric(label, event?.let { "${formatClockMinutes(it.minute)} · ${moonDirection(it)}" } ?: "−", Modifier.weight(1f), moonColor)
+            }
+        }
+        MoonPathChart(orbit.samples, marker, sunrise, sunset)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            (0..24 step 6).forEach { Text(formatClockMinutes(it * 60), color = Muted, fontSize = 8.sp) }
+        }
+        if (current != null) {
+            val position = if (current.altitude < MoonHorizon) stringResource(R.string.below_horizon)
+                else "${moonDirection(current)} · ${current.altitude.roundToInt().coerceAtLeast(0)}° ↑"
+            Text(position, color = moonColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
         Text(stringResource(R.string.moon_times_approximate), color = Muted, fontSize = 9.sp)
         Text(stringResource(R.string.next_moon_phases), color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Row(
@@ -2016,55 +2043,77 @@ private fun MoonPanel(date: LocalDate, sunriseMinutes: Int) {
     }
 }
 
+private fun moonDirection(position: MoonPosition): String =
+    "${windDirectionText(position.azimuth)} ${position.azimuth.roundToInt() % 360}°"
+
 @Composable
-private fun MoonPathChart(moonrise: Int, phase: Double) {
-    Canvas(Modifier.fillMaxWidth().height(76.dp)) {
-        val horizonY = size.height - 10.dp.toPx()
-        val moonColor = Color(0xFFC2D2FF)
-        drawRect(Color(0xFF0B1220).copy(alpha = .62f), Offset(0f, horizonY), Size(size.width, size.height - horizonY))
-        drawLine(Muted.copy(alpha = .4f), Offset(0f, horizonY), Offset(size.width, horizonY), strokeWidth = 1.5.dp.toPx())
+private fun MoonPathChart(samples: List<MoonPosition>, marker: MoonPosition?, sunrise: Int?, sunset: Int?) {
+    val moonColor = MaterialTheme.colorScheme.onSurface
+    val night = MaterialTheme.colorScheme.background
+    val daytime = MaterialTheme.colorScheme.surfaceVariant
+    Canvas(Modifier.fillMaxWidth().height(132.dp)) {
+        val horizonY = size.height - 14.dp.toPx()
+        fun xAt(minute: Int) = size.width * minute / 1440f
+        fun yAt(altitude: Double) = horizonY - altitude.coerceAtLeast(0.0).toFloat() / 90f * (horizonY - 10.dp.toPx())
+        drawRect(night, size = Size(size.width, horizonY))
+        if (sunrise != null && sunset != null && sunset > sunrise) {
+            drawRect(daytime, Offset(xAt(sunrise), 0f), Size(xAt(sunset - sunrise), horizonY))
+        }
+        drawRect(daytime.copy(alpha = .62f), Offset(0f, horizonY), Size(size.width, size.height - horizonY))
+        (6..18 step 6).forEach { hour ->
+            val x = xAt(hour * 60)
+            drawLine(Muted.copy(alpha = .28f), Offset(x, 0f), Offset(x, size.height))
+        }
+        drawLine(Muted.copy(alpha = .45f), Offset(0f, horizonY), Offset(size.width, horizonY), strokeWidth = 1.5.dp.toPx())
         val path = Path()
         var drawing = false
-        for (step in 0..96) {
-            val minute = step * 15
-            val sinceRise = normalizeMinutes(minute - moonrise)
-            if (sinceRise <= 720) {
-                val x = size.width * minute / 1440f
-                val y = horizonY - sin(PI * sinceRise / 720.0).toFloat() * 48.dp.toPx()
-                if (!drawing) path.moveTo(x, y) else path.lineTo(x, y)
-                drawing = true
-            } else {
+        for (sample in samples) {
+            if (sample.altitude < MoonHorizon) {
                 drawing = false
+                continue
             }
+            val x = xAt(sample.minute)
+            val y = yAt(sample.altitude)
+            if (drawing) path.lineTo(x, y) else path.moveTo(x, y)
+            drawing = true
         }
-        drawPath(path, moonColor.copy(alpha = .78f), style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
-        val transit = normalizeMinutes(moonrise + 360)
-        val transitX = size.width * transit / 1440f
-        val transitY = horizonY - 48.dp.toPx()
-        drawCircle(moonColor.copy(alpha = .13f), 13.dp.toPx(), Offset(transitX, transitY))
-        drawMoonPhase(phase, Offset(transitX, transitY), 7.dp.toPx(), moonColor, Color(0xFF0B1220))
+        drawPath(path, moonColor.copy(alpha = .78f), style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+        if (marker != null) {
+            val radius = 8.dp.toPx()
+            val above = marker.altitude >= MoonHorizon
+            val x = xAt(marker.minute).coerceIn(radius, max(radius, size.width - radius))
+            val y = if (above) yAt(marker.altitude) else (horizonY + size.height) / 2
+            drawMoonPhase(marker.phase, Offset(x, y), radius, moonColor.copy(alpha = if (above) 1f else .45f), night)
+        }
     }
 }
 
 @Composable
 private fun MoonPhaseIcon(phase: Double, modifier: Modifier = Modifier) {
-    val lit = Color(0xFFC2D2FF)
-    val shadow = MaterialTheme.colorScheme.surfaceVariant
+    val lit = MaterialTheme.colorScheme.onSurface
+    val shadow = MaterialTheme.colorScheme.background
     Canvas(modifier) { drawMoonPhase(phase, center, size.minDimension * .43f, lit, shadow) }
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMoonPhase(phase: Double, center: Offset, radius: Float, lit: Color, shadow: Color) {
-    val normalized = ((phase % 1) + 1) % 1
-    val illumination = ((1 - cos(2 * PI * normalized)) / 2).toFloat()
-    drawCircle(lit, radius, center)
-    val shift = if (normalized < .5) -2 * radius * illumination else 2 * radius * illumination
-    drawCircle(shadow, radius, Offset(center.x + shift, center.y))
-    drawCircle(lit.copy(alpha = .72f), radius, center, style = Stroke(width = max(1f, radius * .11f)))
-}
-
-internal fun moonPhase(date: LocalDate): Double {
-    val days = ChronoUnit.DAYS.between(LocalDate.of(2000, 1, 6), date).toDouble() + .76
-    return ((days / 29.53058867) % 1.0 + 1.0) % 1.0
+    val sweep = if (phase < .5) 180f else -180f
+    val terminator = cos(2 * PI * phase).toFloat()
+    val width = kotlin.math.abs(terminator) * radius
+    val disk = Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius)
+    val illuminated = Path().apply {
+        moveTo(center.x, disk.top)
+        arcTo(disk, -90f, sweep, false)
+        if (width > .001f) {
+            val ellipse = Rect(center.x - width, disk.top, center.x + width, disk.bottom)
+            arcTo(ellipse, 90f, if (terminator < 0) sweep else -sweep, false)
+        } else {
+            lineTo(center.x, disk.top)
+        }
+        close()
+    }
+    drawCircle(shadow, radius, center)
+    drawPath(illuminated, lit)
+    drawCircle(lit.copy(alpha = lit.alpha * .6f), radius, center, style = Stroke(width = 1.dp.toPx()))
 }
 
 @Composable
@@ -2079,10 +2128,10 @@ private fun moonPhaseName(phase: Double): String = stringResource(when ((phase *
     else -> R.string.moon_waning_crescent
 })
 
-internal fun normalizeMinutes(minutes: Int): Int = ((minutes % 1440) + 1440) % 1440
-
 @Composable
-private fun SunPathChart(rows: List<Triple<String, Int, Int>>, domainStart: Int, domainEnd: Int, markerMinute: Int?) {
+private fun SunPathChart(rows: List<Triple<String, Int, Int>>, domainStart: Int, domainEnd: Int, markerMinute: Int?, peaks: List<Float>) {
+    val night = MaterialTheme.colorScheme.background
+    val daytime = MaterialTheme.colorScheme.surfaceVariant
     Canvas(Modifier.fillMaxWidth().height(132.dp)) {
         val horizonY = size.height - 14.dp.toPx()
         val edgePadding = 6.dp.toPx()
@@ -2091,27 +2140,27 @@ private fun SunPathChart(rows: List<Triple<String, Int, Int>>, domainStart: Int,
         val xForTime: (Int) -> Float = { minutes ->
             edgePadding + drawableWidth * (minutes.coerceIn(domainStart, domainEnd) - domainStart) / domainSpan.toFloat()
         }
-        drawRect(Color(0xFF16212D).copy(alpha = .72f), Offset(0f, horizonY), Size(size.width, size.height - horizonY))
+        drawRect(night, size = Size(size.width, horizonY))
+        val daylightStart = xForTime(rows[1].second)
+        val daylightEnd = xForTime(rows[1].third)
+        if (daylightEnd > daylightStart) drawRect(daytime, Offset(daylightStart, 0f), Size(daylightEnd - daylightStart, horizonY))
+        drawRect(daytime.copy(alpha = .62f), Offset(0f, horizonY), Size(size.width, size.height - horizonY))
         drawLine(Muted.copy(alpha = .45f), Offset(0f, horizonY), Offset(size.width, horizonY), strokeWidth = 2.dp.toPx())
         listOf(2, 0, 1).forEach { index ->
             val (_, rise, set) = rows[index]
             val startX = xForTime(rise)
             val endX = xForTime(set)
             val midpoint = (startX + endX) / 2f
-            val apexY = when (index) {
-                0 -> horizonY - 55.dp.toPx()
-                1 -> horizonY - 78.dp.toPx()
-                else -> horizonY - 105.dp.toPx()
-            }
+            val controlY = horizonY * (1f - 2f * peaks[index])
             val color = sunlightColor(index)
             val path = Path().apply {
                 moveTo(startX, horizonY)
-                quadraticTo(midpoint, apexY, endX, horizonY)
+                quadraticTo(midpoint, controlY, endX, horizonY)
             }
             if (index == 1) {
                 val glow = Path().apply {
                     moveTo(startX, horizonY)
-                    quadraticTo(midpoint, apexY, endX, horizonY)
+                    quadraticTo(midpoint, controlY, endX, horizonY)
                     lineTo(startX, horizonY)
                     close()
                 }
@@ -2120,10 +2169,13 @@ private fun SunPathChart(rows: List<Triple<String, Int, Int>>, domainStart: Int,
             drawPath(path, color.copy(alpha = if (index == 1) 1f else .72f), style = Stroke(width = if (index == 1) 4.dp.toPx() else 2.dp.toPx(), cap = StrokeCap.Round))
             if (index == 1 && markerMinute != null && markerMinute in rise..set) {
                 val progress = (markerMinute - rise).toFloat() / (set - rise).coerceAtLeast(1)
-                val sunY = horizonY - 2f * (horizonY - apexY) * progress * (1f - progress)
+                val sunY = horizonY - 2f * (horizonY - controlY) * progress * (1f - progress)
                 val sunX = xForTime(markerMinute)
                 drawCircle(color.copy(alpha = .18f), radius = 12.dp.toPx(), center = Offset(sunX, sunY))
                 drawCircle(color, radius = 6.dp.toPx(), center = Offset(sunX, sunY))
+            } else if (index == 1 && markerMinute != null) {
+                val x = xForTime(markerMinute)
+                drawCircle(color.copy(alpha = .46f), radius = 6.dp.toPx(), center = Offset(x, (horizonY + size.height) / 2))
             }
         }
     }
@@ -2280,7 +2332,7 @@ private fun windDirectionText(degrees: Double): String = listOf("N", "NE", "E", 
 private fun estimatedDaylightSeconds(date: String, latitude: Double): Double {
     val day = runCatching { LocalDate.parse(date).dayOfYear }.getOrDefault(172)
     val latitudeRadians = Math.toRadians(latitude.coerceIn(-89.8, 89.8))
-    val declination = Math.toRadians(-23.44 * cos(2 * PI * (day + 10) / 365.25))
+    val declination = Math.toRadians(-23.44 * cos(2 * PI * (day + 10) / 365))
     val horizon = Math.toRadians(-.833)
     val hourAngle = ((sin(horizon) - sin(latitudeRadians) * sin(declination)) / (cos(latitudeRadians) * cos(declination))).coerceIn(-1.0, 1.0)
     return 24 * acos(hourAngle) / PI * 3600

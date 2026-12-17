@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {forecastSkyLayout, groupHourlyForecast, hourlyPlotColumns, hoursPerGroup, resistedHistoryPosition, stopTimelineAtNow, temperatureLabelIndices, temperatureRange, timelineCurrentIndex, timelineHourlyWindow, withinTimelineMagnet} from './forecast-view.js';
+import {forecastSkyLayout, forecastTemperatureLabelIndices, groupHourlyForecast, hourlyPlotColumns, hoursPerGroup, resistedHistoryPosition, stopTimelineAtNow, temperatureLabelIndices, temperatureRange, timelineCurrentIndex, timelineHourlyWindow, withinTimelineMagnet} from './forecast-view.js';
 
 test('selects progressively finer time groups as the timeline is enlarged', () => {
   assert.deepEqual([.25, .3, .5, .75, 1, 2].map(hoursPerGroup), [12, 6, 4, 3, 2, 1]);
@@ -71,6 +71,10 @@ test('selects one to three extrema for each daylight period and each night acros
   assert.deepEqual(temperatureLabelIndices(hourly, days, 1), [4, 8, 12]);
   assert.deepEqual(temperatureLabelIndices(hourly, days, 2), [0, 4, 8, 9, 12]);
   assert.deepEqual(temperatureLabelIndices(hourly, days, 3), [0, 3, 4, 7, 8, 10, 12]);
+  assert.deepEqual(forecastTemperatureLabelIndices(hourly, groupHourlyForecast(hourly, 1), days, 3),
+    Array.from({length: 13}, (_, index) => index));
+  assert.deepEqual(forecastTemperatureLabelIndices(hourly, groupHourlyForecast(hourly, 6), days, 1),
+    [0, 4, 8, 9, 12]);
 });
 
 test('selects three historical days without shortening the future forecast', () => {

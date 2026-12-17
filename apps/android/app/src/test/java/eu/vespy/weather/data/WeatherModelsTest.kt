@@ -161,6 +161,8 @@ class WeatherModelsTest {
         assertEquals(listOf(4, 8, 12), TemperatureTimeline(hourly, grouped, days, 1).labelIndices)
         assertEquals(listOf(0, 4, 8, 9, 12), TemperatureTimeline(hourly, grouped, days, 2).labelIndices)
         assertEquals(listOf(0, 3, 4, 7, 8, 10, 12), TemperatureTimeline(hourly, grouped, days, 3).labelIndices)
+        assertEquals(hourly.indices.toList(), TemperatureTimeline(hourly, hourly, days, 3, labelEveryColumn = true).labelIndices)
+        assertEquals(listOf(0, 4, 8, 9, 12), TemperatureTimeline(hourly, grouped, days, 1, labelEveryColumn = true).labelIndices)
     }
 
     @Test

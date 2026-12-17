@@ -181,6 +181,27 @@ export function temperatureLabelIndices(hourly, days, labelsPerPeriod) {
   return [...labels.values()].map(({index}) => index);
 }
 
+export function forecastTemperatureLabelIndices(hourly, groups, days, labelsPerPeriod) {
+  const preferred = new Set(temperatureLabelIndices(hourly, days, labelsPerPeriod));
+  const indices = [];
+  let start = 0;
+  for (const group of groups) {
+    const end = start + (group.groupHours || 1);
+    let selected = -1;
+    for (let index = start; index < end; index++) {
+      if (numericValue(hourly[index].temperature) === null) continue;
+      if (selected === -1) selected = index;
+      if (preferred.has(index)) {
+        selected = index;
+        break;
+      }
+    }
+    if (selected !== -1) indices.push(selected);
+    start = end;
+  }
+  return indices;
+}
+
 export function timelineHourlyWindow(hourly, currentTimestamp, futureDays, historyDays = 3) {
   const currentHour = String(currentTimestamp || '').slice(0, 13);
   const currentIndex = hourly.findIndex(point => String(point.timestamp || '').slice(0, 13) === currentHour);

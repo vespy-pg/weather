@@ -2,7 +2,7 @@ import {drawForecastSky, drawTimelineMetric, drawWeatherChart, drawWindFlow, set
 import {initializeAnalytics, trackEvent} from './analytics.js';
 import {createWeatherDemo} from './weather-demo.js';
 import {escapeHtml, formatForecastDate, formatTime, measurement, numericValue, shortTemperature, temperature} from './components.js';
-import {forecastSkyLayout, groupHourlyForecast, hourlyPlotColumns, hoursPerGroup, resistedHistoryPosition, stopTimelineAtNow, temperatureLabelIndices, temperatureRange, timelineCurrentIndex, timelineHourlyWindow} from './forecast-view.js';
+import {forecastSkyLayout, forecastTemperatureLabelIndices, groupHourlyForecast, hourlyPlotColumns, hoursPerGroup, resistedHistoryPosition, stopTimelineAtNow, temperatureRange, timelineCurrentIndex, timelineHourlyWindow} from './forecast-view.js';
 import {forecastSummaryEvents} from './forecast-summary.js';
 import {createAlertState} from './alert-state.js';
 import {applyWidgetQuery, widgetBoolean, widgetDays, widgetQuery} from './embed-options.js';
@@ -22,7 +22,7 @@ import {
 } from './location-state.js?v=2';
 import {applicationRouteUrl, forecastRouteUrl, parseCoordinatePair, parseForecastRoute, persistentRouteQuery, shouldUseRouteLocation} from './route-state.js?v=2';
 import {weatherRefreshIsDue} from './weather-refresh.js';
-import {POLLEN_TYPES, POLLUTANTS, adjacentForecastDate, aggregate, airQualityColor, currentDayMinutes, dateAtTimelinePosition, daylightComparison, moonArcProgress, moonPhase, moonPhaseIndex, pointsForDate, pollenPeak, uvColor, windColor as dayWindColor} from './day-brief.js';
+import {MOON_HORIZON, POLLEN_TYPES, POLLUTANTS, adjacentForecastDate, aggregate, airQualityColor, currentDayMinutes, dateAtTimelinePosition, daylightComparison, moonDay, moonPhase, moonPhaseIndex, moonPosition, sunPeakFractions, pointsForDate, pollenPeak, uvColor, windColor as dayWindColor} from './day-brief.js';
 import {
   celsiusToDisplay,
   DEFAULT_THRESHOLDS,
@@ -842,22 +842,22 @@ function skyChartHtml(body, paths, marker, rise, set) {
   </div><div class="sky-chart-hours" aria-label="${label}">${hours}</div>`;
 }
 
-function skyMarkerHtml(body, minute, y) {
+function skyMarkerHtml(body, minute, y, {content = '', detail = ''} = {}) {
   if (minute === null) return '';
   const belowHorizon = y === null;
   const status = t(belowHorizon ? 'dayBrief.belowHorizon' : 'dayBrief.aboveHorizon');
-  const label = escapeHtml(`${t(`dayBrief.${body}`)} · ${clockFromMinutes(minute)} · ${status}`);
+  const label = escapeHtml([t(`dayBrief.${body}`), clockFromMinutes(minute), detail || status].join(' · '));
   const top = ((y ?? (SKY_HORIZON + SKY_CHART_HEIGHT) / 2) / SKY_CHART_HEIGHT * 100).toFixed(2);
-  return `<span class="${body}-marker${belowHorizon ? ' below-horizon' : ''}" role="img" aria-label="${label}" title="${label}" style="--marker-x:${(minute / 1440 * 100).toFixed(2)}%;top:${top}%"></span>`;
+  return `<span class="${body}-marker${belowHorizon ? ' below-horizon' : ''}" role="img" aria-label="${label}" title="${label}" style="--marker-x:${(minute / 1440 * 100).toFixed(2)}%;top:${top}%">${content}</span>`;
 }
 
-function sunMarkerHtml(minute, rise, set) {
-  const progress = set > rise && minute >= rise && minute <= set ? (minute - rise) / (set - rise) : null;
-  const y = progress === null ? null : SKY_HORIZON - 2 * (SKY_HORIZON - 27) * progress * (1 - progress);
+function sunMarkerHtml(minute, rise, set, peak) {
+  const progress = minute !== null && rise !== null && set > rise && minute >= rise && minute <= set ? (minute - rise) / (set - rise) : null;
+  const y = progress === null ? null : SKY_HORIZON - 4 * peak * SKY_HORIZON * progress * (1 - progress);
   return skyMarkerHtml('sun', minute, y);
 }
 
-function sunComparisonHtml(day, comparison, minute) {
+function sunComparisonHtml(day, comparison, latitude, minute) {
   const rise = clockMinutes(day?.sunrise);
   const set = clockMinutes(day?.sunset);
   if (rise === null || set === null) return `<div class="day-brief-empty">${escapeHtml(t('dayBrief.noData'))}</div>`;
@@ -868,56 +868,81 @@ function sunComparisonHtml(day, comparison, minute) {
     {label: t('dayBrief.selectedDay'), rise, set, color: 'var(--sky-sun-color)'},
     {label: t('dayBrief.longestDay'), rise: Math.max(0, rise - belowHalf), set: Math.min(1440, set + belowHalf), color: '#ed8a42'}
   ];
-  const peakByIndex = [48, 27, 9];
+  const peaks = sunPeakFractions(comparison, latitude);
   const paths = [2, 1, 0].map(index => {
     const row = rows[index];
     const start = skyChartX(row.rise);
     const end = skyChartX(row.set);
     const middle = (start + end) / 2;
-    return `<path d="M${start.toFixed(2)} ${SKY_HORIZON} Q${middle.toFixed(2)} ${peakByIndex[index]} ${end.toFixed(2)} ${SKY_HORIZON}" fill="none" stroke="${row.color}" stroke-width="${index === 1 ? 3.4 : 2}"/>`;
+    return `<path d="M${start.toFixed(2)} ${SKY_HORIZON} Q${middle.toFixed(2)} ${SKY_HORIZON * (1 - 2 * peaks[index])} ${end.toFixed(2)} ${SKY_HORIZON}" fill="none" stroke="${row.color}" stroke-width="${index === 1 ? 3.4 : 2}"/>`;
   }).join('');
   const legend = rows.map(row => `<div class="sun-comparison-row"><i style="--sun-color:${row.color}"></i><span>${escapeHtml(row.label)}</span><b>${clockFromMinutes(row.rise)}</b><em>${clockFromMinutes(row.set)}</em></div>`).join('');
-  return `<div class="sun-comparison-legend">${legend}</div>${skyChartHtml('sun', paths, sunMarkerHtml(minute, rise, set), rise, set)}
+  return `<div class="sun-comparison-legend">${legend}</div>${skyChartHtml('sun', paths, sunMarkerHtml(minute, rise, set, peaks[1]), rise, set)}
     <div class="sun-comparison-meta"><span>${escapeHtml(t('dayBrief.sunrise'))}: <b>${clockFromMinutes(rise)}</b></span><span>${escapeHtml(t('dayBrief.sunset'))}: <b>${clockFromMinutes(set)}</b></span><span>${escapeHtml(t('dayBrief.aboveShortest'))}: <b>+${durationText(comparison.aboveShortest)}</b></span><span>${escapeHtml(t('dayBrief.belowLongest'))}: <b>${durationText(comparison.belowLongest)}</b></span></div>`;
 }
 
+function moonDiscHtml(phase) {
+  const waxing = phase < .5;
+  const outerSweep = waxing ? 1 : 0;
+  const terminator = Math.cos(2 * Math.PI * phase);
+  const terminatorSweep = terminator < 0 ? outerSweep : 1 - outerSweep;
+  const lit = `M10 1 A9 9 0 0 ${outerSweep} 10 19 A${(9 * Math.abs(terminator)).toFixed(4)} 9 0 0 ${terminatorSweep} 10 1 Z`;
+  return `<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="var(--chart-surface)"/><path d="${lit}" fill="var(--sky-moon-color)"/><circle cx="10" cy="10" r="9" fill="none" stroke="var(--sky-moon-color)" stroke-opacity=".6"/></svg>`;
+}
+
 function moonIconHtml(phase) {
-  return `<span class="moon-icon" aria-hidden="true">${['🌑', '🌒', '🌓', '🌔', '🌕', '🌖', '🌗', '🌘'][moonPhaseIndex(phase)]}</span>`;
+  return `<span class="moon-icon" aria-hidden="true">${moonDiscHtml(phase)}</span>`;
 }
 
-function moonChartY(progress) {
-  return SKY_HORIZON - Math.sin(Math.PI * progress) * 82;
+function moonChartY(altitude) {
+  return SKY_HORIZON - Math.max(0, altitude) / 90 * (SKY_HORIZON - 10);
 }
 
-function moonPathData(rise) {
-  return [rise - 1440, rise].map(start => {
-    const first = Math.max(0, start);
-    const last = Math.min(1440, start + 720);
-    if (first >= last) return '';
-    const coordinates = minute => `${skyChartX(minute).toFixed(2)},${moonChartY((minute - start) / 720).toFixed(2)}`;
-    const points = [coordinates(first)];
-    for (let minute = first + 15; minute < last; minute += 15) points.push(coordinates(minute));
-    points.push(coordinates(last));
-    return `<path d="M${points.join(' L')}" fill="none" stroke="var(--sky-moon-color)" stroke-width="3"/>`;
-  }).join('');
+function moonPathData(samples) {
+  let drawing = false;
+  const path = samples.map(({minute, altitude}) => {
+    if (altitude < MOON_HORIZON) {
+      drawing = false;
+      return '';
+    }
+    const command = drawing ? 'L' : 'M';
+    drawing = true;
+    return `${command}${skyChartX(minute).toFixed(2)} ${moonChartY(altitude).toFixed(2)}`;
+  }).join(' ');
+  return `<path d="${path}" fill="none" stroke="var(--sky-moon-color)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`;
 }
 
-function moonRiseMinutes(phase, sunrise) {
-  return Math.round((clockMinutes(sunrise) ?? 360) + phase * 1440) % 1440;
+function moonDirection(position) {
+  return `${windDirection(position.azimuth)} ${Math.round(position.azimuth) % 360}°`;
 }
 
-function moonMarkerHtml(minute, rise) {
-  const progress = minute === null ? null : moonArcProgress(minute, rise);
-  return skyMarkerHtml('moon', minute, progress === null ? null : moonChartY(progress));
+function moonMarkerHtml(position) {
+  if (!position) return '';
+  const y = position.altitude < MOON_HORIZON ? null : moonChartY(position.altitude);
+  const status = y === null ? t('dayBrief.belowHorizon') : `${moonDirection(position)} · ${Math.max(0, Math.round(position.altitude))}° ↑`;
+  return skyMarkerHtml('moon', position.minute, y, {content: moonDiscHtml(position.phase), detail: status});
 }
 
-function moonHtml(date, sunrise, sunset, minute) {
-  const phase = moonPhase(date);
+function moonCurrentPosition(minute, latitude, longitude) {
+  return minute === null ? null : {minute, ...moonPosition(Date.now(), latitude, longitude)};
+}
+
+function moonCurrentText(position) {
+  if (!position) return '';
+  return position.altitude < MOON_HORIZON ? t('dayBrief.belowHorizon') : `${moonDirection(position)} · ${Math.max(0, Math.round(position.altitude))}° ↑`;
+}
+
+function moonHtml(day, orbit, current) {
   const phaseKeys = ['moonNew', 'moonWaxingCrescent', 'moonFirstQuarter', 'moonWaxingGibbous', 'moonFull', 'moonWaningGibbous', 'moonLastQuarter', 'moonWaningCrescent'];
-  const rise = moonRiseMinutes(phase, sunrise);
-  const set = (rise + 720) % 1440;
-  return `<div class="day-brief-values">${dayMetric(t(`dayBrief.${phaseKeys[moonPhaseIndex(phase)]}`), `${Math.round((1 - Math.cos(2 * Math.PI * phase)) / 2 * 100)}%`, 'var(--sky-moon-color)')}${dayMetric(t('dayBrief.moon'), `~${clockFromMinutes(rise)} - ~${clockFromMinutes(set)}`, 'var(--sky-moon-color)')}</div>
-    ${skyChartHtml('moon', moonPathData(rise), moonMarkerHtml(minute, rise), clockMinutes(sunrise), clockMinutes(sunset))}
+  const events = [['moonrise', orbit.rise], ['moonHighest', orbit.highest], ['moonset', orbit.set]];
+  const phase = current?.phase ?? orbit.highest?.phase ?? orbit.phase;
+  const phaseLabel = t(`dayBrief.${phaseKeys[moonPhaseIndex(phase)]}`);
+  const illumination = Math.round((1 - Math.cos(2 * Math.PI * phase)) / 2 * 100);
+  const formatEvent = sample => `${clockFromMinutes(sample.minute)} · ${moonDirection(sample)}`;
+  return `<div class="day-brief-values">${dayMetric(phaseLabel, `${illumination}%`, 'var(--sky-moon-color)')}
+    ${events.map(([key, sample]) => dayMetric(t(`dayBrief.${key}`), sample ? formatEvent(sample) : '−', 'var(--sky-moon-color)')).join('')}</div>
+    ${skyChartHtml('moon', moonPathData(orbit.samples), moonMarkerHtml(current ?? orbit.highest), clockMinutes(day.sunrise), clockMinutes(day.sunset))}
+    <div class="moon-current" data-moon-current ${current ? '' : 'hidden'}>${escapeHtml(moonCurrentText(current))}</div>
     <small class="muted">${escapeHtml(t('dayBrief.moonApproximate'))}</small>`;
 }
 
@@ -930,9 +955,12 @@ function moonPhasesHtml(date) {
   }).join('')}</div>`;
 }
 
-function skyLocationMinutes(date) {
-  const timezone = IS_DEMO ? undefined : weather.location?.timezone || settings.location.timezone;
-  return currentDayMinutes(date, timezone);
+function skyLocation() {
+  return {
+    latitude: weather.location?.latitude ?? settings.location.latitude,
+    longitude: weather.location?.longitude ?? settings.location.longitude,
+    timezone: IS_DEMO ? undefined : weather.location?.timezone || settings.location.timezone
+  };
 }
 
 function renderSelectedDay(date, {scrollIntoView = false} = {}) {
@@ -959,8 +987,11 @@ function renderSelectedDay(date, {scrollIntoView = false} = {}) {
   const visibility = aggregate(points.map(point => point.visibility), 'minimum');
   const aqi = day.airQuality || null;
   const pollen = day.pollen || null;
-  const comparison = daylightComparison(selectedDate, weather.location?.latitude ?? settings.location.latitude, day.daylightDuration);
-  const skyMinute = skyLocationMinutes(selectedDate);
+  const {latitude, longitude, timezone} = skyLocation();
+  const comparison = daylightComparison(selectedDate, latitude, day.daylightDuration);
+  const skyMinute = currentDayMinutes(selectedDate, timezone);
+  const orbit = moonDay(selectedDate, latitude, longitude, timezone);
+  const currentMoon = moonCurrentPosition(skyMinute, latitude, longitude);
   const container = document.getElementById('forecastDayBrief');
   const previousDate = adjacentForecastDate(availableDates, selectedDate, -1);
   const nextDate = adjacentForecastDate(availableDates, selectedDate, 1);
@@ -971,8 +1002,8 @@ function renderSelectedDay(date, {scrollIntoView = false} = {}) {
       ${daySection(t('dayBrief.wind'), `<div class="day-brief-values">${dayMetric(t('dayBrief.windPeak'), measurement(peakWind, ' km/h'), dayWindColor(peakWind))}${dayMetric(t('dayBrief.windGust'), measurement(peakGust, ' km/h'), dayWindColor(peakGust))}${dayMetric(t('dayBrief.humidity'), measurement(humidity, '%'), '#4aa3ff')}${dayMetric(t('dayBrief.pressure'), measurement(pressure, ' hPa'), '#b1c6da')}${dayMetric(t('dayBrief.visibility'), visibility === null ? '-' : measurement(visibility / 1000, ' km', 1), '#64d5c2')}${dayMetric(t('dayBrief.direction'), numericValue(day.windDirection) === null ? '-' : windDirection(day.windDirection), '#9bc7d7')}</div>`, 'wind')}
       ${daySection(t('dayBrief.airQuality'), aqi ? `${dayMetric(t('dayBrief.europeanAqi'), numericValue(aqi.europeanAqi) === null ? '-' : `${Math.round(aqi.europeanAqi)} - ${airQualityLabel(numericValue(aqi.europeanAqi))}`, airQualityColor(aqi.europeanAqi))}${chartRows(POLLUTANTS.map(([key, label, scale]) => [label, aqi[key], scale]), 1, (value, scale) => airQualityColor(value === null ? null : value / scale * 100), value => value === null ? '-' : `${value.toFixed(1)} µg/m3`)}` : `<div class="day-brief-empty">${escapeHtml(t('dayBrief.noData'))}</div>`, 'air-quality')}
       ${daySection(t('dayBrief.pollen'), pollen ? chartRows(POLLEN_TYPES.map(type => [t(`dayBrief.${type}`), pollen[type]]), Math.max(1, pollenPeak(pollen)), value => value === null ? '#8d98aa' : value < 1 ? '#55cf8a' : value < 10 ? '#ffc83d' : value < 50 ? '#ff8a3d' : '#ff4055', value => value === null ? '-' : `${value.toFixed(1)} ${t('dayBrief.pollenUnit')}`) : `<div class="day-brief-empty">${escapeHtml(t('dayBrief.noData'))}</div>`, 'pollen')}
-      ${daySection(t('dayBrief.sun'), `${sunComparisonHtml(day, comparison, skyMinute)}<div class="day-brief-values">${dayMetric(t('dayBrief.selectedDay'), durationText(comparison.current), '#ffc83d')}${dayMetric(t('dayBrief.sunshine'), durationText(day.sunshineDuration), '#ffa928')}${dayMetric(t('dayBrief.uvMaximum'), numericValue(day.uvIndexMaximum)?.toFixed(1) || '-', uvColor(day.uvIndexMaximum))}${dayMetric(`${t('dayBrief.sunrise')} - ${t('dayBrief.sunset')}`, `${clockFromMinutes(clockMinutes(day.sunrise) ?? 0)} - ${clockFromMinutes(clockMinutes(day.sunset) ?? 0)}`, '#ffc83d')}</div>`, 'sun')}
-      ${daySection(t('dayBrief.moon'), moonHtml(selectedDate, day.sunrise, day.sunset, skyMinute), 'moon')}
+      ${daySection(t('dayBrief.sun'), `${sunComparisonHtml(day, comparison, latitude, skyMinute)}<div class="day-brief-values">${dayMetric(t('dayBrief.selectedDay'), durationText(comparison.current), '#ffc83d')}${dayMetric(t('dayBrief.sunshine'), durationText(day.sunshineDuration), '#ffa928')}${dayMetric(t('dayBrief.uvMaximum'), numericValue(day.uvIndexMaximum)?.toFixed(1) || '-', uvColor(day.uvIndexMaximum))}${dayMetric(`${t('dayBrief.sunrise')} - ${t('dayBrief.sunset')}`, `${clockFromMinutes(clockMinutes(day.sunrise) ?? 0)} - ${clockFromMinutes(clockMinutes(day.sunset) ?? 0)}`, '#ffc83d')}</div>`, 'sun')}
+      ${daySection(t('dayBrief.moon'), moonHtml(day, orbit, currentMoon), 'moon')}
       ${daySection(t('dayBrief.nextMoonPhases'), moonPhasesHtml(selectedDate), 'moon-phases')}
     </div>`;
   container.querySelectorAll('[data-day-direction]').forEach(button => button.addEventListener('click', () => {
@@ -986,11 +1017,19 @@ function refreshSkyPositions() {
   if (!weather?.available || !selectedForecastDate || IS_EMBEDDED) return;
   const day = weather.daily.find(item => item.date === selectedForecastDate);
   if (!day) return;
-  const minute = skyLocationMinutes(day.date);
+  const {latitude, longitude, timezone} = skyLocation();
+  const minute = currentDayMinutes(day.date, timezone);
   const sun = document.querySelector('[data-sky-marker="sun"]');
   const moon = document.querySelector('[data-sky-marker="moon"]');
-  if (sun) sun.innerHTML = sunMarkerHtml(minute, clockMinutes(day.sunrise), clockMinutes(day.sunset));
-  if (moon) moon.innerHTML = moonMarkerHtml(minute, moonRiseMinutes(moonPhase(day.date), day.sunrise));
+  const moonCurrent = document.querySelector('[data-moon-current]');
+  const comparison = daylightComparison(day.date, latitude, day.daylightDuration);
+  if (sun) sun.innerHTML = sunMarkerHtml(minute, clockMinutes(day.sunrise), clockMinutes(day.sunset), sunPeakFractions(comparison, latitude)[1]);
+  if (moon && (minute !== null || !moonCurrent.hidden)) {
+    const current = moonCurrentPosition(minute, latitude, longitude);
+    moon.innerHTML = moonMarkerHtml(current ?? moonDay(day.date, latitude, longitude, timezone).highest);
+    moonCurrent.hidden = !current;
+    moonCurrent.textContent = moonCurrentText(current);
+  }
 }
 
 function updateTemperatureAxis(range) {
@@ -1141,7 +1180,7 @@ function drawForecast() {
   const skyHourly = settings.showPrecipitation ? displayedHourly : displayedHourly.map(point => ({...point, precipitation: 0, precipitationProbability: 0, snowfall: 0}));
   const range = temperatureRange(hourly, settings.showApparentTemperature);
   const labelsPerPeriod = Math.min(3, Math.round(12 / groupHours));
-  const labelIndices = settings.showHourlyTemperatures ? temperatureLabelIndices(hourly, weather.daily, labelsPerPeriod) : [];
+  const labelIndices = settings.showHourlyTemperatures ? forecastTemperatureLabelIndices(hourly, displayedHourly, weather.daily, labelsPerPeriod) : [];
   const hourlyColumns = hourlyPlotColumns(displayedHourly);
   const timeline = document.getElementById('forecastTimeline');
   timeline.style.setProperty('--forecast-slots', displayedHourly.length);

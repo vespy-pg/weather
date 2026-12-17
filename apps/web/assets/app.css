@@ -257,7 +257,7 @@ html[data-share-prompt="collapsed"] .share-forecast { display: none; }
 .sun-comparison-row b::before { color: var(--muted); content: "↑ "; }
 .sun-comparison-row em::before { color: var(--muted); content: "↓ "; }
 .sky-chart { position: relative; width: 100%; height: 132px; overflow: hidden; border-radius: 8px; background: var(--chart-surface); }
-.sky-chart svg { display: block; width: 100%; height: 100%; }
+.sky-chart > svg { display: block; width: 100%; height: 100%; }
 .sky-chart-day { fill: var(--chart-day-band); }
 .sky-chart-night { fill: var(--chart-night-band); }
 .sky-chart-ground { fill: color-mix(in srgb, var(--chart-surface) 84%, var(--chart-muted)); }
@@ -269,14 +269,16 @@ html[data-share-prompt="collapsed"] .share-forecast { display: none; }
 .sky-chart-hours span:last-child { transform: translateX(-100%); }
 .sun-marker, .moon-marker { position: absolute; left: clamp(10px, var(--marker-x), calc(100% - 10px)); width: 20px; height: 20px; border-radius: 50%; transform: translate(-50%, -50%); }
 .sun-marker { background: var(--sky-sun-color); box-shadow: 0 0 0 7px color-mix(in srgb, var(--sky-sun-color) 15%, transparent); }
-.moon-marker { width: 18px; height: 18px; background: var(--sky-moon-color); box-shadow: 0 0 0 7px color-mix(in srgb, var(--sky-moon-color) 15%, transparent); }
+.moon-marker { width: 18px; height: 18px; box-shadow: 0 0 0 7px color-mix(in srgb, var(--sky-moon-color) 15%, transparent); }
 .sky-chart .below-horizon { opacity: .46; box-shadow: none; }
 .sun-comparison-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 14px; margin-top: 9px; color: var(--muted); font-size: 11px; }
 .sun-comparison-meta b { color: #ffc83d; }
 .moon-chart { margin-top: 8px; }
 .moon-calendar { display: flex; gap: 9px; margin-top: 10px; padding-bottom: 5px; overflow-x: auto; }
 .moon-day { flex: 0 0 42px; text-align: center; }
-.moon-icon { display: block; width: 30px; height: 30px; margin: auto; font: 25px/30px sans-serif; filter: drop-shadow(0 0 5px rgba(194,210,255,.25)); }
+.moon-icon { display: block; width: 30px; height: 30px; margin: auto; filter: drop-shadow(0 0 5px rgba(194,210,255,.25)); }
+.moon-marker svg, .moon-icon svg { display: block; width: 100%; height: 100%; }
+.moon-current { margin-bottom: 4px; color: var(--sky-moon-color); font: 700 11px ui-monospace, monospace; }
 .moon-day small { display: block; margin-top: 4px; color: var(--muted); font-size: 9px; }
 @media (min-width: 900px) {
   .day-brief-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

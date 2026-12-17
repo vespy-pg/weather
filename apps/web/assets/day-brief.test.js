@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {adjacentForecastDate, aggregate, currentDayMinutes, dateAtTimelinePosition, daylightComparison, moonArcProgress, moonPhase, pointsForDate} from './day-brief.js';
+import {adjacentForecastDate, aggregate, currentDayMinutes, dateAtTimelinePosition, daylightComparison, moonDay, moonPhase, pointsForDate, sunPeakFractions} from './day-brief.js';
 
 test('selects the day represented by a settled timeline position', () => {
   const points = [
@@ -28,13 +28,21 @@ test('positions both sky markers on the current local day, including overnight',
   assert.equal(currentDayMinutes(...args, new Date('2026-06-21T22:00:00Z')), null);
 });
 
-test('the moon marker follows the same arc across midnight until moonset', () => {
-  const rise = 22 * 60;
-  assert.equal(moonArcProgress(rise - 1, rise), null);
-  assert.equal(moonArcProgress(rise, rise), 0);
-  assert.equal(moonArcProgress(4 * 60, rise), .5);
-  assert.equal(moonArcProgress(10 * 60, rise), 1);
-  assert.equal(moonArcProgress(10 * 60 + 1, rise), null);
+test('estimates local lunar altitude, azimuth and crossings on either side of midnight', () => {
+  // Reference for Warsaw: https://www.timeanddate.com/moon/poland/warsaw?month=12
+  const orbit = moonDay('2026-12-18', 52.23, 21.01, 'Europe/Warsaw');
+  assert.ok(Math.abs(orbit.set.minute - 27) <= 5 && Math.abs(orbit.set.azimuth - 278) <= 3);
+  assert.ok(Math.abs(orbit.rise.minute - 701) <= 5 && Math.abs(orbit.rise.azimuth - 77) <= 3);
+  assert.ok(Math.abs(orbit.highest.altitude - 46.7) <= 1);
+  assert.ok(orbit.samples[0].altitude > 0);
+});
+
+test('draws the selected solar arc close to the shortest or longest arc near each solstice', () => {
+  for (const [date, expected] of [['2026-12-18', 0], ['2026-06-18', 2]]) {
+    const peaks = sunPeakFractions(daylightComparison(date, 52.23, null), 52.23);
+    assert.ok(Math.abs(peaks[1] - peaks[expected]) < .02);
+    assert.ok(peaks[2] > .8);
+  }
 });
 
 test('aggregates only available numeric readings', () => {
