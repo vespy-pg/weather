@@ -6,6 +6,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -14,6 +15,42 @@ import kotlin.math.sin
 
 private const val Radians = PI / 180
 internal const val MoonHorizon = -.8
+internal const val SkyDateLimit = 100L
+
+internal data class SunWindow(val rise: Int, val set: Int, val estimated: Boolean = true) {
+    val length: Int get() = set - rise
+
+    fun daylightSpans(): List<Pair<Int, Int>> = when {
+        length == 0 -> emptyList()
+        set <= 1440 -> listOf(rise to set)
+        else -> listOf(0 to set - 1440, rise to 1440)
+    }
+}
+
+internal fun estimatedSunWindow(date: LocalDate, latitude: Double, longitude: Double, zone: ZoneId): SunWindow {
+    // NOAA General Solar Position Calculations, evaluated at noon.
+    val gamma = 2 * PI * (date.dayOfYear - 1) / date.lengthOfYear()
+    val equation = 229.18 * (.000075 + .001868 * cos(gamma) - .032077 * sin(gamma) -
+        .014615 * cos(2 * gamma) - .040849 * sin(2 * gamma))
+    val declination = .006918 - .399912 * cos(gamma) + .070257 * sin(gamma) -
+        .006758 * cos(2 * gamma) + .000907 * sin(2 * gamma) -
+        .002697 * cos(3 * gamma) + .00148 * sin(3 * gamma)
+    val phi = latitude.coerceIn(-89.999, 89.999) * Radians
+    val cosine = (sin(-.833 * Radians) - sin(phi) * sin(declination)) / (cos(phi) * cos(declination))
+    if (cosine <= -1) return SunWindow(0, 1440)
+    if (cosine >= 1) return SunWindow(720, 720)
+
+    val midnight = date.atStartOfDay().toInstant(ZoneOffset.UTC)
+    val noonUtc = 720 - 4 * longitude - equation
+    fun localAt(utcMinute: Double) = midnight.plusSeconds(utcMinute.roundToInt() * 60L).atZone(zone)
+    val correction = (date.toEpochDay() - localAt(noonUtc).toLocalDate().toEpochDay()) * 1440
+    val halfDay = acos(cosine) / Radians * 4
+    fun clockAt(utcMinute: Double): Int = localAt(utcMinute + correction).let { it.hour * 60 + it.minute }
+    val rise = clockAt(noonUtc - halfDay)
+    val set = clockAt(noonUtc + halfDay)
+    return SunWindow(rise, if (set < rise) set + 1440 else set)
+}
+
 private val lunarEpoch = Instant.parse("2000-01-01T12:00:00Z")
 
 private data class LunarOrbit(

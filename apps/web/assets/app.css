@@ -233,14 +233,16 @@ html[data-share-prompt="collapsed"] .share-forecast { display: none; }
 .forecast-day-brief { scroll-margin-top: 12px; }
 .day-brief-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .day-brief-heading h2 { margin: 3px 0 0; font-size: clamp(24px, 3vw, 34px); }
-.day-brief-heading-actions { display: flex; align-items: center; gap: 12px; }
+.day-brief-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .day-brief-navigation { display: flex; gap: 5px; }
 .day-brief-navigation button { width: 38px; height: 38px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--text); font-size: 28px; line-height: 1; cursor: pointer; }
+.day-brief-navigation input { min-width: 0; padding: 0 7px; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 7px; font: inherit; }
 .day-brief-navigation button:disabled { opacity: .35; cursor: default; }
 .day-brief-condition { color: var(--muted); font-weight: 800; }
 .day-brief-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .day-brief-section { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); }
-.day-brief-section.moon-phases { grid-column: 1 / -1; }
+.day-brief-section.moon-phases, .day-brief-no-weather { grid-column: 1 / -1; }
+.day-brief-no-weather { margin: 0; }
 .day-brief-section h3 { margin: 0 0 12px; color: var(--muted); font: 900 11px/1 ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; }
 .day-brief-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .day-brief-value { min-width: 0; padding: 10px; border-radius: 7px; background: color-mix(in srgb, var(--surface) 72%, transparent); }
@@ -273,7 +275,8 @@ html[data-share-prompt="collapsed"] .share-forecast { display: none; }
 .sky-chart .below-horizon { opacity: .46; box-shadow: none; }
 .sun-comparison-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 14px; margin-top: 9px; color: var(--muted); font-size: 11px; }
 .sun-comparison-meta b { color: #ffc83d; }
-.moon-chart { margin-top: 8px; }
+.day-brief-section.sun > .day-brief-values { margin-top: 8px; }
+.moon-chart ~ .day-brief-values { margin-bottom: 8px; }
 .moon-calendar { display: flex; gap: 9px; margin-top: 10px; padding-bottom: 5px; overflow-x: auto; }
 .moon-day { flex: 0 0 42px; text-align: center; }
 .moon-icon { display: block; width: 30px; height: 30px; margin: auto; filter: drop-shadow(0 0 5px rgba(194,210,255,.25)); }

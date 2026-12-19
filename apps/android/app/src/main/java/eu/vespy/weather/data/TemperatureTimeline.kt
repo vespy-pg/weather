@@ -18,18 +18,17 @@ internal class TemperatureTimeline(
             HourlyPlotColumn(column + hour.toFloat() / group.groupHours, column + (hour + .5f) / group.groupHours)
         }
     }
-    val labelIndices = temperatureLabelIndices(hourly, days, labelsPerPeriod).let { preferred ->
-        if (!labelEveryColumn) preferred else {
-            val extrema = preferred.toSet()
-            var start = 0
-            groups.mapNotNull { group ->
-                val indices = start until (start + group.groupHours)
-                start += group.groupHours
-                indices.firstOrNull { it in extrema }
-                    ?: indices.firstOrNull { hourly[it].temperature?.isFinite() == true }
-            }
+    val headerSampleIndices = if (labelEveryColumn) {
+        var start = 0
+        groups.map { group ->
+            val first = start
+            start += group.groupHours
+            (first until start).firstOrNull { hourly[it].temperature?.isFinite() == true } ?: first
         }
-    }
+    } else null
+
+    val labelIndices = headerSampleIndices?.filter { hourly[it].temperature?.isFinite() == true }
+        ?: temperatureLabelIndices(hourly, days, labelsPerPeriod)
 
     fun pointAt(column: Float): HourlyWeather? =
         hourly.getOrNull(columns.indexOfLast { it.start <= column })

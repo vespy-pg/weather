@@ -67,6 +67,32 @@ test('keeps the warmer hour on the curve when a colder hour is labeled in the sa
   assert.deepEqual(labels.map(({text, x, y}) => [text, x, y]), [['6°', 25, 40], ['14°', 75, 40]]);
 });
 
+test('centers lower-zoom hours and temperatures from the same sample in each group', () => {
+  const {canvas, labels} = forecastCanvas();
+  globalThis.window = {devicePixelRatio: 1};
+  globalThis.document = {documentElement: {dataset: {theme: 'dark'}}};
+  globalThis.getComputedStyle = () => ({getPropertyValue: () => ''});
+  drawForecastSky(canvas, [
+    {timestamp: '2026-09-15T00:00', temperature: 6, groupHours: 4},
+    {timestamp: '2026-09-15T04:00', temperature: 14, groupHours: 4},
+    {timestamp: '2026-09-15T08:00', temperature: null, groupHours: 4}
+  ], [], {
+    headerSamples: [
+      {timestamp: '2026-09-15T01:00', temperature: -12},
+      {timestamp: '2026-09-15T04:00', temperature: 3},
+      {timestamp: '2026-09-15T08:00', temperature: null}
+    ],
+    rightPadding: 10,
+    showDayLabels: false,
+    temperatureY: 40
+  });
+  assert.deepEqual(labels.map(({text, x, y}) => [text, x, y]), [
+    ['01', 15, 24], ['-12°', 15, 40],
+    ['04', 45, 24], ['3°', 45, 40],
+    ['08', 75, 24]
+  ]);
+});
+
 function drawWithPrecipitationLane(precipitationLaneTop) {
   const {canvas, fillRects} = forecastCanvas();
   globalThis.window = {devicePixelRatio: 1};

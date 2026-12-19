@@ -38,6 +38,18 @@ class WeatherScreenTest {
     }
 
     @Test
+    fun `estimates solar events in the forecast location without weather data`() {
+        val zone = ZoneId.of("Europe/Warsaw")
+        val winter = estimatedSunWindow(LocalDate.of(2026, 12, 21), 52.23, 21.01, zone)
+        val summer = estimatedSunWindow(LocalDate.of(2026, 6, 21), 52.23, 21.01, zone)
+        assertTrue(abs(winter.rise - 464) <= 5 && abs(winter.set - 926) <= 5)
+        assertTrue(abs(summer.rise - 254) <= 5 && abs(summer.set - 1261) <= 5)
+        val polarZone = ZoneId.of("Arctic/Longyearbyen")
+        assertEquals(SunWindow(0, 1440), estimatedSunWindow(LocalDate.of(2026, 6, 21), 78.22, 15.65, polarZone))
+        assertEquals(SunWindow(720, 720), estimatedSunWindow(LocalDate.of(2026, 12, 21), 78.22, 15.65, polarZone))
+    }
+
+    @Test
     fun `moon phase follows known new and full moon dates`() {
         val newMoon = moonPhase(LocalDate.of(2000, 1, 6))
         val fullMoon = moonPhase(LocalDate.of(2000, 1, 21))

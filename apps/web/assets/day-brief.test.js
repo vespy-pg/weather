@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {adjacentForecastDate, aggregate, currentDayMinutes, dateAtTimelinePosition, daylightComparison, moonDay, moonPhase, pointsForDate, sunPeakFractions} from './day-brief.js';
+import {aggregate, currentDayMinutes, dateAtTimelinePosition, daylightComparison, estimatedSunWindow, moonDay, moonPhase, pointsForDate, shiftSkyDate, skyDateRange, sunPeakFractions} from './day-brief.js';
 
 test('selects the day represented by a settled timeline position', () => {
   const points = [
@@ -13,12 +13,21 @@ test('selects the day represented by a settled timeline position', () => {
   assert.equal(pointsForDate(points, '2026-09-20').length, 2);
 });
 
-test('moves between forecast days only within the available range', () => {
-  const dates = ['2026-09-20', '2026-09-21', '2026-09-22'];
-  assert.equal(adjacentForecastDate(dates, dates[1], -1), dates[0]);
-  assert.equal(adjacentForecastDate(dates, dates[1], 1), dates[2]);
-  assert.equal(adjacentForecastDate(dates, dates[0], -1), null);
-  assert.equal(adjacentForecastDate(dates, dates[2], 1), null);
+test('offers 100 calendar days in either direction from today in the forecast location', () => {
+  const {today, min, max} = skyDateRange('Pacific/Auckland', new Date('2026-12-18T12:00:00Z'));
+  assert.equal(today, '2026-12-19');
+  assert.equal(min, '2026-09-10');
+  assert.equal(max, '2027-03-29');
+  assert.equal(shiftSkyDate(max, -1), '2027-03-28');
+});
+
+test('estimates Warsaw daylight with the local UTC offset even outside the forecast window', () => {
+  const winter = estimatedSunWindow('2026-12-21', 52.23, 21.01, 'Europe/Warsaw');
+  const summer = estimatedSunWindow('2026-06-21', 52.23, 21.01, 'Europe/Warsaw');
+  assert.ok(Math.abs(winter.rise - 464) <= 5 && Math.abs(winter.set - 926) <= 5);
+  assert.ok(Math.abs(summer.rise - 254) <= 5 && Math.abs(summer.set - 1261) <= 5);
+  assert.deepEqual(estimatedSunWindow('2026-06-21', 78.22, 15.65, 'Arctic/Longyearbyen'), {rise: 0, set: 1440});
+  assert.deepEqual(estimatedSunWindow('2026-12-21', 78.22, 15.65, 'Arctic/Longyearbyen'), {rise: 720, set: 720});
 });
 
 test('positions both sky markers on the current local day, including overnight', () => {

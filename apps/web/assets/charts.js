@@ -636,10 +636,20 @@ export function drawForecastSky(canvas, points, days = [], options = {}) {
   const temperatureStep = Math.max(1, Math.round(Number(options.temperatureStep) || 1));
   const hourFontSize = Math.max(9, 9 * visualScale);
   const dayFontSize = Math.min(16, Math.max(14, 14 * visualScale));
-  const temperatureFontSize = Math.min(18, Math.max(14, 12 * visualScale));
+  let temperatureFontSize = Math.min(18, Math.max(14, 12 * visualScale));
   const hourY = configuredNumber(options.hourY, 24);
   const temperatureY = configuredNumber(options.temperatureY, 36);
   const currentDate = String(options.currentTimestamp || points[0]?.timestamp || '').slice(0, 10);
+  const headerSamples = options.headerSamples;
+  if (headerSamples && options.showHourlyTemperatures !== false) {
+    context.font = `700 ${temperatureFontSize}px ui-monospace, monospace`;
+    const widest = headerSamples.reduce((width, sample) => {
+      const value = numericValue(sample.temperature);
+      return value === null ? width : Math.max(width, context.measureText(shortTemperature(value)).width);
+    }, 0);
+    const available = Math.max(1, columnWidth - 6);
+    if (widest > available) temperatureFontSize *= available / widest;
+  }
   const temperatureFont = `700 ${temperatureFontSize}px ui-monospace, monospace`;
   const paintTemperatureLabel = (label, value, x) => {
     context.save();
@@ -660,15 +670,16 @@ export function drawForecastSky(canvas, points, days = [], options = {}) {
   context.textAlign = 'center';
   points.forEach((point, index) => {
     const x = padding.left + (index + .5) * columnWidth;
+    const header = headerSamples?.[index] ?? point;
     if (options.showHours !== false) {
       context.fillStyle = chartColor('--chart-muted', '#8d98aa');
-      const label = String(point.timestamp).slice(11, 13);
+      const label = String(header.timestamp).slice(11, 13);
       const hourX = options.alignHoursToFirstSample
         ? Math.max(padding.left + context.measureText(label).width / 2, padding.left + (index + .5 / (point.groupHours || 1)) * columnWidth)
         : x;
       context.fillText(label, hourX, hourY);
     }
-    const numericTemperature = numericValue(point.temperature);
+    const numericTemperature = numericValue(header.temperature);
     if (!options.temperatureLabels && options.showHourlyTemperatures !== false && index % temperatureStep === 0 && numericTemperature !== null) {
       paintTemperatureLabel(shortTemperature(numericTemperature), numericTemperature, x);
     }

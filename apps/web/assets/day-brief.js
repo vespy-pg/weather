@@ -20,24 +20,67 @@ export function dateAtTimelinePosition(points, position) {
   return String(points[index]?.timestamp || '').slice(0, 10) || null;
 }
 
-export function adjacentForecastDate(dates, selectedDate, direction) {
-  const index = dates.indexOf(selectedDate);
-  return index < 0 ? null : dates[index + direction] ?? null;
+const DAY_MS = 86400000;
+export const SKY_DATE_LIMIT = 100;
+
+export function shiftSkyDate(date, days) {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+function skyTimeFormatter(timezone) {
+  const options = {year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'};
+  try {
+    return new Intl.DateTimeFormat('en-CA', {...options, timeZone: timezone === 'auto' ? undefined : timezone});
+  } catch {
+    return new Intl.DateTimeFormat('en-CA', options);
+  }
+}
+
+function skyTimeParts(formatter, instant) {
+  return Object.fromEntries(formatter.formatToParts(instant).map(({type, value}) => [type, value]));
+}
+
+export function skyDateRange(timezone, now = new Date()) {
+  const {year, month, day} = skyTimeParts(skyTimeFormatter(timezone), now);
+  const today = `${year}-${month}-${day}`;
+  return {today, min: shiftSkyDate(today, -SKY_DATE_LIMIT), max: shiftSkyDate(today, SKY_DATE_LIMIT)};
 }
 
 export function currentDayMinutes(date, timezone, now = new Date()) {
-  let parts;
-  try {
-    parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone && timezone !== 'auto' ? timezone : undefined,
-      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-    }).formatToParts(now);
-  } catch {
-    return null;
-  }
-  const value = type => parts.find(part => part.type === type)?.value;
-  if (`${value('year')}-${value('month')}-${value('day')}` !== date) return null;
-  return Number(value('hour')) * 60 + Number(value('minute'));
+  const {year, month, day, hour, minute} = skyTimeParts(skyTimeFormatter(timezone), now);
+  if (`${year}-${month}-${day}` !== date) return null;
+  return Number(hour) * 60 + Number(minute);
+}
+
+export function estimatedSunWindow(date, latitude, longitude, timezone) {
+  const midnight = Date.parse(`${date}T00:00:00Z`);
+  const year = new Date(midnight).getUTCFullYear();
+  const yearStart = Date.UTC(year, 0, 1);
+  // NOAA General Solar Position Calculations, evaluated at noon.
+  const gamma = 2 * Math.PI * (midnight - yearStart) / (Date.UTC(year + 1, 0, 1) - yearStart);
+  const equation = 229.18 * (.000075 + .001868 * Math.cos(gamma) - .032077 * Math.sin(gamma)
+    - .014615 * Math.cos(2 * gamma) - .040849 * Math.sin(2 * gamma));
+  const declination = .006918 - .399912 * Math.cos(gamma) + .070257 * Math.sin(gamma)
+    - .006758 * Math.cos(2 * gamma) + .000907 * Math.sin(2 * gamma)
+    - .002697 * Math.cos(3 * gamma) + .00148 * Math.sin(3 * gamma);
+  const phi = Math.max(-89.999, Math.min(89.999, latitude)) * RADIANS;
+  const cosine = (Math.sin(-.833 * RADIANS) - Math.sin(phi) * Math.sin(declination)) / (Math.cos(phi) * Math.cos(declination));
+  if (cosine <= -1) return {rise: 0, set: 1440};
+  if (cosine >= 1) return {rise: 720, set: 720};
+
+  const noonUtc = 720 - 4 * longitude - equation;
+  const formatter = skyTimeFormatter(timezone);
+  const partsAt = minute => skyTimeParts(formatter, midnight + Math.round(minute) * 60000);
+  const noon = partsAt(noonUtc);
+  const correction = (midnight - Date.UTC(noon.year, noon.month - 1, noon.day)) / 60000;
+  const halfDay = Math.acos(cosine) / RADIANS * 4;
+  const clockAt = utcMinute => {
+    const {hour, minute} = partsAt(utcMinute + correction);
+    return Number(hour) * 60 + Number(minute);
+  };
+  const rise = clockAt(noonUtc - halfDay);
+  const set = clockAt(noonUtc + halfDay);
+  return {rise, set: set < rise ? set + 1440 : set};
 }
 
 export function aggregate(values, mode = 'average') {
@@ -137,17 +180,9 @@ export const MOON_HORIZON = -.8;
 
 export function moonDay(date, latitude, longitude, timezone) {
   const wallMidnight = Date.parse(`${date}T00:00:00Z`);
-  let formatter;
-  try {
-    formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone && timezone !== 'auto' ? timezone : undefined,
-      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-    });
-  } catch {
-    return moonDay(date, latitude, longitude);
-  }
+  const formatter = skyTimeFormatter(timezone);
   const localTime = instant => {
-    const parts = Object.fromEntries(formatter.formatToParts(instant).map(({type, value}) => [type, value]));
+    const parts = skyTimeParts(formatter, instant);
     return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
   };
   const offsets = [wallMidnight - 86400000, wallMidnight + 172800000]

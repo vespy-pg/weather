@@ -33,6 +33,9 @@
     <string name="previous_day">Previous day</string>
     <string name="next_day">Next day</string>
     <string name="day_brief_context">Shown for the selected forecast day</string>
+    <string name="choose_day_brief_date">Choose date</string>
+    <string name="day_brief_weather_unavailable">Weather data is unavailable for this date.</string>
+    <string name="sun_times_approximate">Sunrise and sunset are estimated for this location.</string>
     <string name="low_high">Low / high</string>
     <string name="peak_wind">Peak wind</string>
     <string name="sun_window">Sun</string>

@@ -137,69 +137,16 @@ export function hourlyPlotColumns(groups) {
   });
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-function localTimelineTime(value) {
-  const timestamp = String(value || '').slice(0, 16);
-  return timestamp.length === 16 ? Date.parse(`${timestamp}:00Z`) : NaN;
-}
-
-export function temperatureLabelIndices(hourly, days, labelsPerPeriod) {
-  if (!hourly.length || labelsPerPeriod < 1) return [];
-  const daily = new Map((days || []).map(day => [day.date, day]));
-  const firstDay = Date.parse(`${hourly[0].timestamp.slice(0, 10)}T00:00Z`);
-  const lastDay = Date.parse(`${hourly.at(-1).timestamp.slice(0, 10)}T00:00Z`);
-  const transitions = [];
-  for (let midnight = firstDay - DAY_MS; midnight <= lastDay + DAY_MS; midnight += DAY_MS) {
-    const day = daily.get(new Date(midnight).toISOString().slice(0, 10));
-    const rise = localTimelineTime(day?.sunrise);
-    const set = localTimelineTime(day?.sunset);
-    // Keep the chart's 07:00–19:00 fallback when sunrise or sunset is unavailable.
-    const defaultHour = hour => midnight + hour * 60 * 60 * 1000;
-    transitions.push(
-      {time: Number.isFinite(rise) ? rise : defaultHour(7), daylight: true},
-      {time: Number.isFinite(set) ? set : defaultHour(19), daylight: false}
-    );
-  }
-  transitions.sort((a, b) => a.time - b.time);
-  const labels = new Map();
-  let period = 0;
-  hourly.forEach((point, index) => {
-    const time = localTimelineTime(point.timestamp);
-    const value = numericValue(point.temperature);
-    if (!Number.isFinite(time) || value === null) return;
-    while (period + 1 < transitions.length && time >= transitions[period + 1].time) period++;
-    const start = transitions[period];
-    const end = transitions[period + 1];
-    if (!start || !end || time < start.time) return;
-    const part = Math.floor((time - start.time) / (end.time - start.time) * labelsPerPeriod);
-    const key = period * labelsPerPeriod + part;
-    const previous = labels.get(key);
-    const moreExtreme = previous && (start.daylight ? value > previous.value : value < previous.value);
-    if (!previous || moreExtreme) labels.set(key, {index, value});
-  });
-  return [...labels.values()].map(({index}) => index);
-}
-
-export function forecastTemperatureLabelIndices(hourly, groups, days, labelsPerPeriod) {
-  const preferred = new Set(temperatureLabelIndices(hourly, days, labelsPerPeriod));
-  const indices = [];
+export function forecastHeaderSampleIndices(hourly, groups) {
   let start = 0;
-  for (const group of groups) {
-    const end = start + (group.groupHours || 1);
-    let selected = -1;
-    for (let index = start; index < end; index++) {
-      if (numericValue(hourly[index].temperature) === null) continue;
-      if (selected === -1) selected = index;
-      if (preferred.has(index)) {
-        selected = index;
-        break;
-      }
+  return groups.map(group => {
+    const first = start;
+    start += group.groupHours || 1;
+    for (let index = first; index < start; index++) {
+      if (numericValue(hourly[index].temperature) !== null) return index;
     }
-    if (selected !== -1) indices.push(selected);
-    start = end;
-  }
-  return indices;
+    return first;
+  });
 }
 
 export function timelineHourlyWindow(hourly, currentTimestamp, futureDays, historyDays = 3) {

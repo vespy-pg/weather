@@ -519,6 +519,15 @@ object ForecastGraphics {
             else -> bounds.top + height - max(3f * pixelScale, height * .08f)
         }
         val resolvedTemperatureSize = temperatureTextSize ?: height * (if (showHours) .24f else .28f) * textScale
+        val groupedHeader = temperatureTimeline?.headerSampleIndices
+            ?.takeIf { points.any { point -> point.groupHours > 1 } }
+            ?.map { temperatureTimeline.hourly[it] }
+        val groupedTemperatureSize = if (groupedHeader != null && showTemperatureValues) {
+            paint.textSize = resolvedTemperatureSize
+            val widest = groupedHeader.maxOfOrNull { paint.measureText(shortTemperature(it.temperature, unit)) } ?: 0f
+            val available = (cell - 4f * pixelScale).coerceAtLeast(1f)
+            resolvedTemperatureSize * if (widest > available) available / widest else 1f
+        } else resolvedTemperatureSize
         val compactLabelBounds = mutableMapOf<String, Pair<Float, Float>>()
         points.forEachIndexed { index, point ->
             val dateTime = parseDateTime(point.timestamp)
@@ -554,14 +563,22 @@ object ForecastGraphics {
                 canvas.restore()
             }
             paint.textAlign = Paint.Align.CENTER
+            val groupedSample = groupedHeader?.get(index)
+            val columnCenter = bounds.left + (index + .5f) * cell
             if (showHours) {
                 paint.color = palette.muted
                 paint.textSize = hourTextSize ?: height * .2f * textScale
                 val hourBaseline = if (separateHeaderRows) bounds.top + height * .58f else bounds.top + height * .55f
-                val hourText = dateTime?.let { "%02d".format(it.hour) } ?: "--"
-                val hourOffset = if (temperatureTimeline != null) .5f / point.groupHours else .5f
+                val hourTime = if (groupedSample != null) parseDateTime(groupedSample.timestamp) else dateTime
+                val hourText = hourTime?.let { "%02d".format(it.hour) } ?: "--"
+                val hourOffset = if (temperatureTimeline != null && groupedSample == null) .5f / point.groupHours else .5f
                 val hourX = max(bounds.left + paint.measureText(hourText) / 2f, bounds.left + (index + hourOffset) * cell)
                 canvas.drawText(hourText, hourX, hourBaseline, paint)
+            }
+            if (showTemperatureValues && groupedSample?.temperature?.isFinite() == true) {
+                paint.color = temperatureColor(groupedSample.temperature, temperatureThresholds)
+                paint.textSize = groupedTemperatureSize
+                canvas.drawText(shortTemperature(groupedSample.temperature, unit), columnCenter, temperatureBaseline, paint)
             }
             if (temperatureTimeline == null && showTemperatureValues && index % temperatureStep == 0 && !(inlineCompactHeader && newDay)) {
                 paint.color = temperatureColor(point.temperature, temperatureThresholds)
@@ -573,7 +590,7 @@ object ForecastGraphics {
                 canvas.drawText(temperature, textX, temperatureBaseline, paint)
             }
         }
-        if (showTemperatureValues && temperatureTimeline != null) {
+        if (showTemperatureValues && temperatureTimeline != null && groupedHeader == null) {
             paint.textSize = resolvedTemperatureSize
             drawTemperatureLabels(canvas, bounds, cell, unit, pixelScale, temperatureThresholds, temperatureBaseline, paint, temperatureTimeline, compactLabelBounds)
         }

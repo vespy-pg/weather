@@ -33,6 +33,9 @@
     <string name="previous_day">Poprzedni dzień</string>
     <string name="next_day">Następny dzień</string>
     <string name="day_brief_context">Dotyczy wybranego dnia prognozy</string>
+    <string name="choose_day_brief_date">Wybierz datę</string>
+    <string name="day_brief_weather_unavailable">Brak danych pogodowych dla tej daty.</string>
+    <string name="sun_times_approximate">Godziny wschodu i zachodu Słońca są szacowane dla tego miejsca.</string>
     <string name="low_high">Min. / maks.</string>
     <string name="peak_wind">Szczyt wiatru</string>
     <string name="sun_window">Słońce</string>

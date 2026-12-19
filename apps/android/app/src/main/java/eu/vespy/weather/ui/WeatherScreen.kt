@@ -7,6 +7,7 @@ import android.graphics.Color.parseColor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.app.Activity
+import android.app.DatePickerDialog
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -90,6 +91,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
@@ -530,7 +532,7 @@ private fun ForecastSummaryHeader(forecast: WeatherForecast, compact: Boolean, m
 @Composable
 private fun ZoomControls(settings: ForecastDisplaySettings, onChange: (ForecastDisplaySettings) -> Unit, large: Boolean = false) {
     val levels = listOf(.25f, .3f, .5f, .75f, 1f, 2f)
-    val index = levels.indexOf(settings.zoom).coerceAtLeast(2)
+    val index = levels.indexOf(settings.zoom).takeIf { it >= 0 } ?: levels.indexOf(.5f)
     val buttonSize = if (large) 48.dp else 34.dp
     val valueWidth = if (large) 74.dp else 52.dp
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (large) 8.dp else 5.dp)) {
@@ -650,7 +652,9 @@ private fun ForecastTimeline(
     val positionState = remember(points, settings.zoom, settings.showHistoricalData) { mutableFloatStateOf(nowPosition) }
     var nowBarrierSide by remember(points, settings.zoom, settings.showHistoricalData) { mutableIntStateOf(0) }
     var nowBoundaryReached by remember(points, settings.zoom, settings.showHistoricalData) { mutableStateOf(false) }
-    var focusedDate by remember(points, nowIndex) { mutableStateOf(points.getOrNull(nowIndex)?.timestamp?.take(10)) }
+    var focusedDate by rememberSaveable(forecast.location.latitude, forecast.location.longitude) {
+        mutableStateOf(points.getOrNull(nowIndex)?.timestamp?.take(10))
+    }
     var zoomAnchorTimestamp by remember { mutableStateOf<String?>(null) }
     var legendHelp by remember { mutableStateOf<TimelineHelpKind?>(null) }
     var selectedSegment by remember(temperatureTimeline) { mutableStateOf<TimelineSelection?>(null) }
@@ -761,10 +765,12 @@ private fun ForecastTimeline(
             oldPosition - positionState.floatValue
         }
         LaunchedEffect(scrollableState, points, settings.zoom) {
+            var wasScrolling = false
             snapshotFlow { scrollableState.isScrollInProgress }.collect { scrolling ->
-                if (!scrolling) {
+                if (wasScrolling && !scrolling) {
                     focusedDate = points.getOrNull(detailsPointIndex())?.timestamp?.take(10)
                 }
+                wasScrolling = scrolling
             }
         }
         val tileWidthPx = (viewportPx * 2f).roundToInt().coerceAtLeast(1)
@@ -1097,9 +1103,8 @@ private fun ForecastTimeline(
             focusedDate?.let { date ->
                 ForecastDayBrief(
                     date = date,
-                    availableDates = forecast.daily.map { it.date },
                     onSelectDate = { focusedDate = it },
-                    points = hourly.filter { it.timestamp.take(10) == date },
+                    points = forecast.hourly.filter { it.timestamp.take(10) == date },
                     daily = forecast.daily.firstOrNull { it.date == date },
                     latitude = forecast.location.latitude,
                     longitude = forecast.location.longitude,
@@ -1776,7 +1781,6 @@ private fun Metrics(forecast: WeatherForecast, temperatureUnit: String) {
 @Composable
 private fun ForecastDayBrief(
     date: String,
-    availableDates: List<String>,
     onSelectDate: (String) -> Unit,
     points: List<HourlyWeather>,
     daily: DailyWeather?,
@@ -1786,12 +1790,11 @@ private fun ForecastDayBrief(
     temperatureUnit: String,
     compact: Boolean,
 ) {
-    if (points.isEmpty() && daily == null) return
+    val hasWeather = points.isNotEmpty() || daily != null
     val context = LocalContext.current
     val locale = context.resources.configuration.locales[0]
-    val title = runCatching {
-        LocalDate.parse(date).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale))
-    }.getOrDefault(date)
+    val localDate = LocalDate.parse(date)
+    val title = localDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale))
     val temperatures = points.mapNotNull(HourlyWeather::temperature)
     val apparent = points.mapNotNull(HourlyWeather::apparentTemperature)
     val precipitation = daily?.precipitation ?: points.sumOf { it.precipitation ?: 0.0 }
@@ -1803,15 +1806,21 @@ private fun ForecastDayBrief(
     val visibility = points.mapNotNull(HourlyWeather::visibility).minOrNull()
     val peakWind = daily?.windSpeedMaximum ?: points.maxOfOrNull { it.windSpeed ?: 0.0 }
     val peakGust = daily?.windGustsMaximum ?: points.maxOfOrNull { it.windGusts ?: 0.0 }
-    val sunrise = daily?.sunrise?.let(::clockTime) ?: "-"
-    val sunset = daily?.sunset?.let(::clockTime) ?: "-"
-    val dayLength = daily?.daylightDuration ?: estimatedDaylightSeconds(date, latitude)
-    val shortestDay = estimatedDaylightSeconds("${LocalDate.parse(date).year}-12-21", latitude)
-    val longestDay = estimatedDaylightSeconds("${LocalDate.parse(date).year}-06-21", latitude)
-    val shortest = min(shortestDay, longestDay)
-    val longest = max(shortestDay, longestDay)
-    val localDate = LocalDate.parse(date)
     val zone = remember(timezone) { runCatching { ZoneId.of(timezone) }.getOrElse { ZoneId.systemDefault() } }
+    val sunrise = clockMinutes(daily?.sunrise)
+    val sunset = clockMinutes(daily?.sunset)
+    val sun = remember(localDate, sunrise, sunset, latitude, longitude, zone) {
+        if (sunrise != null && sunset != null) {
+            SunWindow(sunrise, if (sunset < sunrise) sunset + 1440 else sunset, estimated = false)
+        } else {
+            estimatedSunWindow(localDate, latitude, longitude, zone)
+        }
+    }
+    val dayLength = daily?.daylightDuration ?: sun.length * 60.0
+    val firstSolstice = estimatedDaylightSeconds("${localDate.year}-12-21", latitude)
+    val secondSolstice = estimatedDaylightSeconds("${localDate.year}-06-21", latitude)
+    val shortest = min(firstSolstice, secondSolstice)
+    val longest = max(firstSolstice, secondSolstice)
     val localNow by produceState(initialValue = ZonedDateTime.now(zone), zone) {
         while (true) {
             value = ZonedDateTime.now(zone)
@@ -1819,6 +1828,12 @@ private fun ForecastDayBrief(
         }
     }
     val minuteNow = localNow.takeIf { it.toLocalDate() == localDate }?.let { it.hour * 60 + it.minute }
+    val today = localNow.toLocalDate()
+    val earliestDate = today.minusDays(SkyDateLimit)
+    val latestDate = today.plusDays(SkyDateLimit)
+    LaunchedEffect(localDate, earliestDate, latestDate) {
+        if (localDate !in earliestDate..latestDate) onSelectDate(today.toString())
+    }
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 6.dp else 8.dp, vertical = 8.dp),
         shape = RoundedCornerShape(9.dp),
@@ -1836,53 +1851,73 @@ private fun ForecastDayBrief(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, modifier = Modifier.weight(1f), fontSize = if (compact) 16.sp else 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val dayIndex = availableDates.indexOf(date)
-                TextButton(onClick = { onSelectDate(availableDates[dayIndex - 1]) }, enabled = dayIndex > 0, modifier = Modifier.semantics { contentDescription = context.getString(R.string.previous_day) }) { Text("‹", fontSize = 24.sp) }
-                TextButton(onClick = { onSelectDate(availableDates[dayIndex + 1]) }, enabled = dayIndex >= 0 && dayIndex < availableDates.lastIndex, modifier = Modifier.semantics { contentDescription = context.getString(R.string.next_day) }) { Text("›", fontSize = 24.sp) }
+                TextButton(onClick = { onSelectDate(localDate.minusDays(1).toString()) }, enabled = localDate > earliestDate, modifier = Modifier.semantics { contentDescription = context.getString(R.string.previous_day) }) { Text("‹", fontSize = 24.sp) }
+                TextButton(onClick = { onSelectDate(localDate.plusDays(1).toString()) }, enabled = localDate < latestDate, modifier = Modifier.semantics { contentDescription = context.getString(R.string.next_day) }) { Text("›", fontSize = 24.sp) }
             }
-            Text(stringResource(R.string.day_brief_context), color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
-            DayBriefSection(stringResource(R.string.day_brief_temperature)) {
-                DayBriefTemperatureRow(
-                    stringResource(R.string.low_high), daily?.temperatureMinimum ?: temperatures.minOrNull(), daily?.temperatureMaximum ?: temperatures.maxOrNull(),
-                    stringResource(R.string.apparent_range), daily?.apparentTemperatureMinimum ?: apparent.minOrNull(), daily?.apparentTemperatureMaximum ?: apparent.maxOrNull(),
-                    temperatureUnit,
-                )
+            TextButton(onClick = {
+                val pickerZone = ZoneId.systemDefault()
+                DatePickerDialog(context, { _, year, month, day ->
+                    val picked = LocalDate.of(year, month + 1, day)
+                    if (picked in earliestDate..latestDate) onSelectDate(picked.toString())
+                }, localDate.year, localDate.monthValue - 1, localDate.dayOfMonth).apply {
+                    datePicker.minDate = earliestDate.atStartOfDay(pickerZone).toInstant().toEpochMilli()
+                    datePicker.maxDate = latestDate.atStartOfDay(pickerZone).toInstant().toEpochMilli()
+                }.show()
+            }) {
+                Text(stringResource(R.string.choose_day_brief_date))
             }
-            DayBriefSection(stringResource(R.string.day_brief_rain)) {
-                DayBriefRow(stringResource(R.string.rain_total), String.format(locale, "%.1f mm", precipitation), stringResource(R.string.rain_chance), rainProbability?.let { "${it.toInt()}%" } ?: "-", Color(0xFF4AA3FF), Color(0xFF4AA3FF))
-                DayBriefRow(stringResource(R.string.wet_hours), "$wetHours h", stringResource(R.string.cloud_cover), cloudCover?.let { "${it.toInt()}%" } ?: "-", Color(0xFF4AA3FF), Color(0xFF94A4B8))
-            }
-            DayBriefSection(stringResource(R.string.day_brief_air)) {
-                DayBriefRow(stringResource(R.string.peak_wind), peakWind?.let { "${it.toInt()} km/h" } ?: "-", stringResource(R.string.wind_gusts), peakGust?.let { "${it.toInt()} km/h" } ?: "-", windColor(peakWind), windColor(peakGust))
-                DayBriefRow(stringResource(R.string.humidity), humidity?.let { "${it.toInt()}%" } ?: "-", stringResource(R.string.pressure), pressure?.let { "${it.toInt()} hPa" } ?: "-", Color(0xFF4AA3FF), Color(0xFFB1C6DA))
-                DayBriefRow(stringResource(R.string.visibility), visibility?.let { String.format(locale, "%.1f km", it / 1000) } ?: "-", stringResource(R.string.wind_direction), daily?.windDirection?.let(::windDirectionText) ?: "-", Color(0xFF64D5C2), ChartWind)
-            }
-            DayBriefSection(stringResource(R.string.day_brief_air_quality)) {
-                val airQuality = daily?.airQuality
-                if (airQuality == null) Text(stringResource(R.string.air_quality_unavailable), color = Muted, fontSize = 12.sp)
-                else AirQualityDetails(airQuality)
-            }
-            DayBriefSection(stringResource(R.string.day_brief_pollen)) {
-                val pollen = daily?.pollen
-                if (pollen == null) Text(stringResource(R.string.pollen_unavailable), color = Muted, fontSize = 12.sp)
-                else PollenChart(listOf(
-                    stringResource(R.string.pollen_alder) to pollen.alder,
-                    stringResource(R.string.pollen_birch) to pollen.birch,
-                    stringResource(R.string.pollen_grass) to pollen.grass,
-                    stringResource(R.string.pollen_mugwort) to pollen.mugwort,
-                    stringResource(R.string.pollen_olive) to pollen.olive,
-                    stringResource(R.string.pollen_ragweed) to pollen.ragweed,
-                ))
+            Text(stringResource(if (hasWeather) R.string.day_brief_context else R.string.day_brief_weather_unavailable),
+                color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+            if (hasWeather) {
+                DayBriefSection(stringResource(R.string.day_brief_temperature)) {
+                    DayBriefTemperatureRow(
+                        stringResource(R.string.low_high), daily?.temperatureMinimum ?: temperatures.minOrNull(), daily?.temperatureMaximum ?: temperatures.maxOrNull(),
+                        stringResource(R.string.apparent_range), daily?.apparentTemperatureMinimum ?: apparent.minOrNull(), daily?.apparentTemperatureMaximum ?: apparent.maxOrNull(),
+                        temperatureUnit,
+                    )
+                }
+                DayBriefSection(stringResource(R.string.day_brief_rain)) {
+                    DayBriefRow(stringResource(R.string.rain_total), String.format(locale, "%.1f mm", precipitation), stringResource(R.string.rain_chance), rainProbability?.let { "${it.toInt()}%" } ?: "-", Color(0xFF4AA3FF), Color(0xFF4AA3FF))
+                    DayBriefRow(stringResource(R.string.wet_hours), "$wetHours h", stringResource(R.string.cloud_cover), cloudCover?.let { "${it.toInt()}%" } ?: "-", Color(0xFF4AA3FF), Color(0xFF94A4B8))
+                }
+                DayBriefSection(stringResource(R.string.day_brief_air)) {
+                    DayBriefRow(stringResource(R.string.peak_wind), peakWind?.let { "${it.toInt()} km/h" } ?: "-", stringResource(R.string.wind_gusts), peakGust?.let { "${it.toInt()} km/h" } ?: "-", windColor(peakWind), windColor(peakGust))
+                    DayBriefRow(stringResource(R.string.humidity), humidity?.let { "${it.toInt()}%" } ?: "-", stringResource(R.string.pressure), pressure?.let { "${it.toInt()} hPa" } ?: "-", Color(0xFF4AA3FF), Color(0xFFB1C6DA))
+                    DayBriefRow(stringResource(R.string.visibility), visibility?.let { String.format(locale, "%.1f km", it / 1000) } ?: "-", stringResource(R.string.wind_direction), daily?.windDirection?.let(::windDirectionText) ?: "-", Color(0xFF64D5C2), ChartWind)
+                }
+                DayBriefSection(stringResource(R.string.day_brief_air_quality)) {
+                    val airQuality = daily?.airQuality
+                    if (airQuality == null) Text(stringResource(R.string.air_quality_unavailable), color = Muted, fontSize = 12.sp)
+                    else AirQualityDetails(airQuality)
+                }
+                DayBriefSection(stringResource(R.string.day_brief_pollen)) {
+                    val pollen = daily?.pollen
+                    if (pollen == null) Text(stringResource(R.string.pollen_unavailable), color = Muted, fontSize = 12.sp)
+                    else PollenChart(listOf(
+                        stringResource(R.string.pollen_alder) to pollen.alder,
+                        stringResource(R.string.pollen_birch) to pollen.birch,
+                        stringResource(R.string.pollen_grass) to pollen.grass,
+                        stringResource(R.string.pollen_mugwort) to pollen.mugwort,
+                        stringResource(R.string.pollen_olive) to pollen.olive,
+                        stringResource(R.string.pollen_ragweed) to pollen.ragweed,
+                    ))
+                }
             }
             DayBriefSection(stringResource(R.string.day_brief_sun)) {
-                SunlightComparison(daily?.sunrise, daily?.sunset, dayLength, shortest, longest, latitude, minuteNow)
-                DayBriefRow(stringResource(R.string.daylight), durationText(dayLength), stringResource(R.string.sunshine), durationText(daily?.sunshineDuration), Color(0xFFFFC83D), Color(0xFFFFA928))
-                DayBriefRow(stringResource(R.string.uv_max), daily?.uvIndexMaximum?.let { String.format(locale, "%.1f", it) } ?: "-", stringResource(R.string.sun_window), "$sunrise - $sunset", uvColor(daily?.uvIndexMaximum), Color(0xFFFFC83D))
+                SunlightComparison(sun, dayLength, shortest, longest, latitude, minuteNow)
+                DayBriefRow(stringResource(R.string.daylight), durationText(dayLength), stringResource(R.string.sun_window),
+                    "${solarEventTime(sun.rise, sun.length)} - ${solarEventTime(sun.set, sun.length)}", Color(0xFFFFC83D), Color(0xFFFFC83D))
+                if (sun.estimated) Text(stringResource(R.string.sun_times_approximate), color = Muted, fontSize = 9.sp)
+                if (daily?.sunshineDuration != null || daily?.uvIndexMaximum != null) {
+                    DayBriefRow(stringResource(R.string.sunshine), durationText(daily.sunshineDuration),
+                        stringResource(R.string.uv_max), daily.uvIndexMaximum?.let { String.format(locale, "%.1f", it) } ?: "-",
+                        Color(0xFFFFA928), uvColor(daily.uvIndexMaximum))
+                }
             }
             DayBriefSection(stringResource(R.string.moon_path)) {
                 val orbit = remember(localDate, latitude, longitude, zone) { moonDay(localDate, latitude, longitude, zone) }
                 val current = minuteNow?.let { moonPosition(it, localNow.toInstant(), latitude, longitude) }
-                MoonPanel(localDate, orbit, current, clockMinutes(daily?.sunrise), clockMinutes(daily?.sunset))
+                MoonPanel(localDate, orbit, current, sun)
             }
         }
     }
@@ -1934,24 +1969,21 @@ private fun DayBriefTemperatureMetric(label: String, low: Double?, high: Double?
 
 @Composable
 private fun SunlightComparison(
-    sunrise: String?,
-    sunset: String?,
+    sun: SunWindow,
     dayLength: Double,
     shortestDay: Double,
     longestDay: Double,
     latitude: Double,
     markerMinute: Int?,
 ) {
-    val sunriseMinutes = clockMinutes(sunrise) ?: return
-    val sunsetMinutes = clockMinutes(sunset) ?: return
     val aboveShortest = (dayLength - shortestDay).coerceAtLeast(0.0)
     val belowLongest = (longestDay - dayLength).coerceAtLeast(0.0)
-    val shortestDifference = (aboveShortest / 120).toInt()
-    val longestDifference = (belowLongest / 120).toInt()
+    val shortestDifference = (aboveShortest / 120).toInt().coerceAtMost(sun.length / 2)
+    val longestDifference = (belowLongest / 120).toInt().coerceAtMost((1440 - sun.length) / 2)
     val rows = listOf(
-        Triple(stringResource(R.string.shortest_day), (sunriseMinutes + shortestDifference).coerceIn(0, 1440), (sunsetMinutes - shortestDifference).coerceIn(0, 1440)),
-        Triple(stringResource(R.string.selected_day), sunriseMinutes.coerceIn(0, 1440), sunsetMinutes.coerceIn(0, 1440)),
-        Triple(stringResource(R.string.longest_day), (sunriseMinutes - longestDifference).coerceIn(0, 1440), (sunsetMinutes + longestDifference).coerceIn(0, 1440)),
+        Triple(stringResource(R.string.shortest_day), sun.rise + shortestDifference, sun.set - shortestDifference),
+        Triple(stringResource(R.string.selected_day), sun.rise, sun.set),
+        Triple(stringResource(R.string.longest_day), sun.rise - longestDifference, sun.set + longestDifference),
     )
     val domain = sunlightDomain(rows)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1964,7 +1996,7 @@ private fun SunlightComparison(
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(color, RoundedCornerShape(50)))
                     Text(label, color = if (index == 1) MaterialTheme.colorScheme.onSurface else Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 5.dp).weight(1f))
-                    Text("${formatClockMinutes(rise)} - ${formatClockMinutes(set)}", color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("${solarEventTime(rise, set - rise)} - ${solarEventTime(set, set - rise)}", color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
             SunPathChart(rows, domain.first, domain.last, markerMinute, sunPeakFractions(latitude, dayLength, shortestDay, longestDay))
@@ -1972,20 +2004,10 @@ private fun SunlightComparison(
                 listOf(domain.first, (domain.first + domain.last) / 2, domain.last).forEach { Text(formatClockMinutes(it), color = Muted, fontSize = 8.sp) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SunEventSummary(
-                    stringResource(R.string.sunrise),
-                    earliest = rows[2].second,
-                    current = rows[1].second,
-                    latest = rows[0].second,
-                    modifier = Modifier.weight(1f),
-                )
-                SunEventSummary(
-                    stringResource(R.string.sunset),
-                    earliest = rows[0].third,
-                    current = rows[1].third,
-                    latest = rows[2].third,
-                    modifier = Modifier.weight(1f),
-                )
+                val riseTimes = rows.map { (_, rise, set) -> solarEventTime(rise, set - rise) }.reversed()
+                val setTimes = rows.map { (_, rise, set) -> solarEventTime(set, set - rise) }
+                SunEventSummary(stringResource(R.string.sunrise), riseTimes, Modifier.weight(1f), reverseColors = true)
+                SunEventSummary(stringResource(R.string.sunset), setTimes, Modifier.weight(1f))
             }
         }
         DayBriefRow(
@@ -1997,7 +2019,7 @@ private fun SunlightComparison(
 }
 
 @Composable
-private fun MoonPanel(date: LocalDate, orbit: MoonDay, current: MoonPosition?, sunrise: Int?, sunset: Int?) {
+private fun MoonPanel(date: LocalDate, orbit: MoonDay, current: MoonPosition?, sun: SunWindow) {
     val marker = current ?: orbit.highest
     val phase = marker?.phase ?: orbit.phase
     val illumination = ((1 - cos(2 * PI * phase)) / 2 * 100).roundToInt()
@@ -2016,7 +2038,7 @@ private fun MoonPanel(date: LocalDate, orbit: MoonDay, current: MoonPosition?, s
                 DayBriefMetric(label, event?.let { "${formatClockMinutes(it.minute)} · ${moonDirection(it)}" } ?: "−", Modifier.weight(1f), moonColor)
             }
         }
-        MoonPathChart(orbit.samples, marker, sunrise, sunset)
+        MoonPathChart(orbit.samples, marker, sun)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             (0..24 step 6).forEach { Text(formatClockMinutes(it * 60), color = Muted, fontSize = 8.sp) }
         }
@@ -2047,7 +2069,7 @@ private fun moonDirection(position: MoonPosition): String =
     "${windDirectionText(position.azimuth)} ${position.azimuth.roundToInt() % 360}°"
 
 @Composable
-private fun MoonPathChart(samples: List<MoonPosition>, marker: MoonPosition?, sunrise: Int?, sunset: Int?) {
+private fun MoonPathChart(samples: List<MoonPosition>, marker: MoonPosition?, sun: SunWindow) {
     val moonColor = MaterialTheme.colorScheme.onSurface
     val night = MaterialTheme.colorScheme.background
     val daytime = MaterialTheme.colorScheme.surfaceVariant
@@ -2056,8 +2078,8 @@ private fun MoonPathChart(samples: List<MoonPosition>, marker: MoonPosition?, su
         fun xAt(minute: Int) = size.width * minute / 1440f
         fun yAt(altitude: Double) = horizonY - altitude.coerceAtLeast(0.0).toFloat() / 90f * (horizonY - 10.dp.toPx())
         drawRect(night, size = Size(size.width, horizonY))
-        if (sunrise != null && sunset != null && sunset > sunrise) {
-            drawRect(daytime, Offset(xAt(sunrise), 0f), Size(xAt(sunset - sunrise), horizonY))
+        sun.daylightSpans().forEach { (rise, set) ->
+            drawRect(daytime, Offset(xAt(rise), 0f), Size(xAt(set - rise), horizonY))
         }
         drawRect(daytime.copy(alpha = .62f), Offset(0f, horizonY), Size(size.width, size.height - horizonY))
         (6..18 step 6).forEach { hour ->
@@ -2137,51 +2159,60 @@ private fun SunPathChart(rows: List<Triple<String, Int, Int>>, domainStart: Int,
         val edgePadding = 6.dp.toPx()
         val drawableWidth = (size.width - edgePadding * 2).coerceAtLeast(1f)
         val domainSpan = (domainEnd - domainStart).coerceAtLeast(1)
-        val xForTime: (Int) -> Float = { minutes ->
-            edgePadding + drawableWidth * (minutes.coerceIn(domainStart, domainEnd) - domainStart) / domainSpan.toFloat()
-        }
+        fun xForTime(minute: Int): Float = edgePadding + drawableWidth * (minute - domainStart) / domainSpan
         drawRect(night, size = Size(size.width, horizonY))
-        val daylightStart = xForTime(rows[1].second)
-        val daylightEnd = xForTime(rows[1].third)
-        if (daylightEnd > daylightStart) drawRect(daytime, Offset(daylightStart, 0f), Size(daylightEnd - daylightStart, horizonY))
+        SunWindow(rows[1].second, rows[1].third).daylightSpans().forEach { (rise, set) ->
+            val start = xForTime(rise).coerceAtLeast(0f)
+            val end = xForTime(set).coerceAtMost(size.width)
+            if (end > start) drawRect(daytime, Offset(start, 0f), Size(end - start, horizonY))
+        }
         drawRect(daytime.copy(alpha = .62f), Offset(0f, horizonY), Size(size.width, size.height - horizonY))
         drawLine(Muted.copy(alpha = .45f), Offset(0f, horizonY), Offset(size.width, horizonY), strokeWidth = 2.dp.toPx())
         listOf(2, 0, 1).forEach { index ->
             val (_, rise, set) = rows[index]
-            val startX = xForTime(rise)
-            val endX = xForTime(set)
-            val midpoint = (startX + endX) / 2f
+            val length = set - rise
             val controlY = horizonY * (1f - 2f * peaks[index])
             val color = sunlightColor(index)
-            val path = Path().apply {
-                moveTo(startX, horizonY)
-                quadraticTo(midpoint, controlY, endX, horizonY)
-            }
-            if (index == 1) {
-                val glow = Path().apply {
-                    moveTo(startX, horizonY)
-                    quadraticTo(midpoint, controlY, endX, horizonY)
-                    lineTo(startX, horizonY)
-                    close()
+            if (length > 0) clipRect(left = edgePadding, right = size.width - edgePadding) {
+                for (shift in listOf(-1440, 0, 1440)) {
+                    if (set + shift <= domainStart || rise + shift >= domainEnd) continue
+                    val startX = xForTime(rise + shift)
+                    val endX = xForTime(set + shift)
+                    val midpoint = (startX + endX) / 2f
+                    val path = Path().apply {
+                        moveTo(startX, horizonY)
+                        quadraticTo(midpoint, controlY, endX, horizonY)
+                    }
+                    if (index == 1) {
+                        val glow = Path().apply {
+                            addPath(path)
+                            lineTo(startX, horizonY)
+                            close()
+                        }
+                        drawPath(glow, color.copy(alpha = .08f))
+                    }
+                    drawPath(path, color.copy(alpha = if (index == 1) 1f else .72f),
+                        style = Stroke(width = if (index == 1) 4.dp.toPx() else 2.dp.toPx(), cap = StrokeCap.Round))
                 }
-                drawPath(glow, color.copy(alpha = .08f))
             }
-            drawPath(path, color.copy(alpha = if (index == 1) 1f else .72f), style = Stroke(width = if (index == 1) 4.dp.toPx() else 2.dp.toPx(), cap = StrokeCap.Round))
-            if (index == 1 && markerMinute != null && markerMinute in rise..set) {
-                val progress = (markerMinute - rise).toFloat() / (set - rise).coerceAtLeast(1)
-                val sunY = horizonY - 2f * (horizonY - controlY) * progress * (1f - progress)
-                val sunX = xForTime(markerMinute)
-                drawCircle(color.copy(alpha = .18f), radius = 12.dp.toPx(), center = Offset(sunX, sunY))
-                drawCircle(color, radius = 6.dp.toPx(), center = Offset(sunX, sunY))
-            } else if (index == 1 && markerMinute != null) {
-                val x = xForTime(markerMinute)
-                drawCircle(color.copy(alpha = .46f), radius = 6.dp.toPx(), center = Offset(x, (horizonY + size.height) / 2))
+            if (index == 1 && markerMinute != null) {
+                val elapsed = Math.floorMod(markerMinute - rise, 1440)
+                val x = xForTime(markerMinute.coerceIn(domainStart, domainEnd))
+                if (length > 0 && elapsed <= length) {
+                    val progress = elapsed.toFloat() / length
+                    val sunY = horizonY - 2f * (horizonY - controlY) * progress * (1f - progress)
+                    drawCircle(color.copy(alpha = .18f), radius = 12.dp.toPx(), center = Offset(x, sunY))
+                    drawCircle(color, radius = 6.dp.toPx(), center = Offset(x, sunY))
+                } else {
+                    drawCircle(color.copy(alpha = .46f), radius = 6.dp.toPx(), center = Offset(x, (horizonY + size.height) / 2))
+                }
             }
         }
     }
 }
 
 internal fun sunlightDomain(rows: List<Triple<String, Int, Int>>): IntRange {
+    if (rows.any { it.second < 0 || it.third > 1440 }) return 0..1440
     val rawStart = rows.minOfOrNull { min(it.second, it.third) }?.coerceIn(0, 1440) ?: 0
     val rawEnd = rows.maxOfOrNull { max(it.second, it.third) }?.coerceIn(0, 1440) ?: 1440
     if (rawEnd - rawStart >= 60) return rawStart..rawEnd
@@ -2190,21 +2221,20 @@ internal fun sunlightDomain(rows: List<Triple<String, Int, Int>>): IntRange {
     return start..(start + 60)
 }
 
-@Composable
-private fun SunEventSummary(label: String, earliest: Int, current: Int, latest: Int, modifier: Modifier = Modifier) {
-    Column(modifier.background(MaterialTheme.colorScheme.background.copy(alpha = .38f), RoundedCornerShape(7.dp)).padding(8.dp)) {
-        Text(label, color = MaterialTheme.colorScheme.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        SunEventValue(stringResource(R.string.earliest), earliest, sunlightColor(2))
-        SunEventValue(stringResource(R.string.current), current, sunlightColor(1))
-        SunEventValue(stringResource(R.string.latest), latest, sunlightColor(0))
-    }
-}
+private fun solarEventTime(minute: Int, length: Int): String =
+    if (length in 1 until 1440) formatClockMinutes(Math.floorMod(minute, 1440)) else "−"
 
 @Composable
-private fun SunEventValue(label: String, minutes: Int, color: Color) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = Muted, fontSize = 9.sp)
-        Text(formatClockMinutes(minutes), color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+private fun SunEventSummary(label: String, times: List<String>, modifier: Modifier, reverseColors: Boolean = false) {
+    val labels = listOf(stringResource(R.string.earliest), stringResource(R.string.current), stringResource(R.string.latest))
+    Column(modifier.background(MaterialTheme.colorScheme.background.copy(alpha = .38f), RoundedCornerShape(7.dp)).padding(8.dp)) {
+        Text(label, color = MaterialTheme.colorScheme.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        times.forEachIndexed { index, time ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(labels[index], color = Muted, fontSize = 9.sp)
+                Text(time, color = sunlightColor(if (reverseColors) 2 - index else index), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 

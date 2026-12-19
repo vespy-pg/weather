@@ -162,7 +162,20 @@ class WeatherModelsTest {
         assertEquals(listOf(0, 4, 8, 9, 12), TemperatureTimeline(hourly, grouped, days, 2).labelIndices)
         assertEquals(listOf(0, 3, 4, 7, 8, 10, 12), TemperatureTimeline(hourly, grouped, days, 3).labelIndices)
         assertEquals(hourly.indices.toList(), TemperatureTimeline(hourly, hourly, days, 3, labelEveryColumn = true).labelIndices)
-        assertEquals(listOf(0, 4, 8, 9, 12), TemperatureTimeline(hourly, grouped, days, 1, labelEveryColumn = true).labelIndices)
+        val groupedHeaders = TemperatureTimeline(hourly, grouped, days, 1, labelEveryColumn = true)
+        assertEquals(listOf(0, 3, 5, 9, 11), groupedHeaders.headerSampleIndices)
+        assertEquals(groupedHeaders.headerSampleIndices, groupedHeaders.labelIndices)
+    }
+
+    @Test
+    fun groupedTemperatureHeadersUseTheFirstAvailableReadingInEachColumn() {
+        val hourly = listOf(null, 3.0, null, null, -12.0, -4.0).mapIndexed { index, value ->
+            point("2026-09-13T0${index}:00", value ?: 0.0).copy(temperature = value)
+        }
+        val timeline = TemperatureTimeline(hourly, hourly.groupByHours(2), emptyList(), 3, labelEveryColumn = true)
+
+        assertEquals(listOf(1, 2, 4), timeline.headerSampleIndices)
+        assertEquals(listOf(1, 4), timeline.labelIndices)
     }
 
     @Test
